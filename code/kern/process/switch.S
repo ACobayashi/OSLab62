@@ -1,10 +1,11 @@
-# LAB4 function3 2410933
+#include <riscv.h>
+
+//lab4 请补充你在lab4中的代码
     .text
     .globl switch_to
     .type switch_to, @function
 
 switch_to:
-    # 保存旧线程现场；a0 指向 from。
     sd ra,   0(a0)
     sd sp,   8(a0)
     sd s0,  16(a0)
@@ -20,7 +21,6 @@ switch_to:
     sd s10, 96(a0)
     sd s11,104(a0)
 
-    # 恢复目标线程现场；a1 指向 to，后续不再访问旧栈。
     ld ra,   0(a1)
     ld sp,   8(a1)
     ld s0,  16(a1)
@@ -36,6 +36,5 @@ switch_to:
     ld s10, 96(a1)
     ld s11,104(a1)
 
-    # 跳转到目标 ra：首次运行进入 forkret，否则继续先前执行。
     ret
     .size switch_to, .-switch_to

@@ -4,13 +4,26 @@
 #include <sched.h>
 #include <assert.h>
 
-void
-wakeup_proc(struct proc_struct *proc) {
-    assert(proc->state != PROC_ZOMBIE && proc->state != PROC_RUNNABLE);
-    proc->state = PROC_RUNNABLE;
+void wakeup_proc(struct proc_struct *proc)
+{
+    assert(proc->state != PROC_ZOMBIE);
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    {
+        if (proc->state != PROC_RUNNABLE)
+        {
+            proc->state = PROC_RUNNABLE;
+            proc->wait_state = 0;
+        }
+        else
+        {
+            warn("wakeup runnable process.\n");
+        }
+    }
+    local_intr_restore(intr_flag);
 }
 
-// LAB4 function3 2410933
+//lab4 请补充你在lab4中的代码
 void
 schedule(void)
 {
@@ -18,7 +31,6 @@ schedule(void)
     local_intr_save(intr_flag);
     current->need_resched = 0;
 
-    // idle 不在普通进程链表中；其他线程从自身后继开始查找。
     list_entry_t *last = (current == idleproc) ?
                          &proc_list : &current->list_link;
     list_entry_t *le = last;
@@ -37,10 +49,7 @@ schedule(void)
         }
     } while (le != last);
 
-    // 没有其他就绪线程时，可选中当前线程或回退到 idle。
     next->runs++;
     proc_run(next);
     local_intr_restore(intr_flag);
 }
-
-
