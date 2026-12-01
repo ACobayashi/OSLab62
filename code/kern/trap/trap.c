@@ -13,6 +13,7 @@
 #include <syscall.h>
 #include <error.h>
 #include <sched.h>
+#include <proc.h>
 #include <sync.h>
 #include <sbi.h>
 
@@ -118,6 +119,10 @@ void interrupt_handler(struct trapframe *tf) {
             break;
         case IRQ_S_TIMER:
             clock_set_next_event();
+            if (current != NULL)
+            {
+                current->need_resched = 1;
+            }
             ticks++;
             if (ticks % TICK_NUM == 0) {
                 print_ticks();
@@ -154,11 +159,16 @@ void interrupt_handler(struct trapframe *tf) {
     }
 }
 
-//lab5 function1 YOUR CODE update exception_handler
+//lab5 function1 2410933 update exception_handler
 void exception_handler(struct trapframe *tf) {
     if (!trap_in_kernel(tf)) {
+        if (tf->cause == CAUSE_USER_ECALL) {
+            tf->epc += 4;
+            syscall();
+            return;
+        }
         print_trapframe(tf);
-        return;
+        do_exit(-E_KILLED);
     }
     switch (tf->cause) {
         case CAUSE_ILLEGAL_INSTRUCTION:

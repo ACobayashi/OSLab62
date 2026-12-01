@@ -642,7 +642,179 @@ do_execve(const char *name, size_t len, unsigned char *binary, size_t size)
 //lab5 function3 YOUR CODE
 
 
-//lab5 function4 YOUR CODE
+//lab5 function4 2410933
+int
+do_exit(int error_code)
+{
+    if (current == idleproc || current == initproc)
+    {
+        panic("do_exit: refusing to exit idleproc or initproc");
+    }
+
+    struct mm_struct *mm = current->mm;
+    if (mm != NULL)
+    {
+        current->mm = NULL;
+        current->pgdir = boot_pgdir_pa;
+        lsatp(current->pgdir);
+        flush_tlb();
+        if (mm_count_dec(mm) == 0)
+        {
+            release_exec_mm(mm);
+        }
+    }
+
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    current->state = PROC_ZOMBIE;
+    current->exit_code = error_code;
+    struct proc_struct *parent = current->parent;
+    if (parent->wait_state == WT_CHILD)
+    {
+        wakeup_proc(parent);
+    }
+
+    while (current->cptr != NULL)
+    {
+        struct proc_struct *child = current->cptr;
+        current->cptr = child->optr;
+        child->parent = initproc;
+        child->yptr = NULL;
+        child->optr = initproc->cptr;
+        if (child->optr != NULL)
+        {
+            child->optr->yptr = child;
+        }
+        initproc->cptr = child;
+        if (child->state == PROC_ZOMBIE && initproc->wait_state == WT_CHILD)
+        {
+            wakeup_proc(initproc);
+        }
+    }
+
+    schedule();
+    local_intr_restore(intr_flag);
+    panic("do_exit: zombie was scheduled");
+}
+
+int
+do_yield(void)
+{
+    current->need_resched = 1;
+    return 0;
+}
+
+int
+do_kill(int pid)
+{
+    if (pid <= 0 || pid == initproc->pid)
+    {
+        return -E_INVAL;
+    }
+
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    struct proc_struct *proc = find_proc(pid);
+    int ret = -E_BAD_PROC;
+    if (proc != NULL && proc->state != PROC_ZOMBIE)
+    {
+        ret = -E_KILLED;
+        if (!(proc->flags & PF_EXITING))
+        {
+            proc->flags |= PF_EXITING;
+            if (proc->wait_state & WT_INTERRUPTED)
+            {
+                wakeup_proc(proc);
+            }
+            ret = 0;
+        }
+    }
+    local_intr_restore(intr_flag);
+    return ret;
+}
+
+//lab5 function2 2410933 update do_wait
+int
+do_wait(int pid, int *code_store)
+{
+    if (pid < 0)
+    {
+        return -E_BAD_PROC;
+    }
+
+    struct mm_struct *mm = current->mm;
+    if (code_store != NULL)
+    {
+        uintptr_t addr = (uintptr_t)code_store;
+        if (!user_mem_check(mm, addr, sizeof(*code_store), 1))
+        {
+            return -E_INVAL;
+        }
+        if (mm != NULL)
+        {
+            // An authorized VMA can still contain an unmapped page.
+            uintptr_t end = addr + sizeof(*code_store);
+            for (uintptr_t va = ROUNDDOWN(addr, PGSIZE); va < end; va += PGSIZE)
+            {
+                const pte_t *pte = get_pte(mm->pgdir, va, 0);
+                if (pte == NULL || (*pte & (PTE_V | PTE_U | PTE_W)) !=
+                                   (PTE_V | PTE_U | PTE_W))
+                {
+                    return -E_INVAL;
+                }
+            }
+        }
+    }
+
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    for (;;)
+    {
+        if (current->flags & PF_EXITING)
+        {
+            do_exit(-E_KILLED);
+        }
+
+        bool has_child = 0;
+        struct proc_struct *child;
+        for (child = current->cptr; child != NULL; child = child->optr)
+        {
+            if (pid == 0 || child->pid == pid)
+            {
+                has_child = 1;
+                if (child->state == PROC_ZOMBIE)
+                {
+                    break;
+                }
+            }
+        }
+
+        if (child != NULL)
+        {
+            if (code_store != NULL &&
+                !copy_to_user(mm, code_store, &child->exit_code, sizeof(*code_store)))
+            {
+                local_intr_restore(intr_flag);
+                return -E_INVAL;
+            }
+            unhash_proc(child);
+            remove_links(child);
+            local_intr_restore(intr_flag);
+            put_kstack(child);
+            kfree(child);
+            return 0;
+        }
+        if (!has_child)
+        {
+            local_intr_restore(intr_flag);
+            return -E_BAD_PROC;
+        }
+
+        current->state = PROC_SLEEPING;
+        current->wait_state = WT_CHILD;
+        schedule();
+    }
+}
 
 
 #define __KERNEL_EXECVE(name, binary, size) ({           \
