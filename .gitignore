@@ -15,9 +15,8 @@
 **/.gdb.in
 **/*.tar.gz
 
-# Local verification logs and draft fixtures for 2410936
-/report/evidence/2410936/**/*.log
-/report/evidence/2410936/dual-gdb/run.*/
+# Local verification artifacts and draft fixtures for 2410936
+/report/evidence/2410936/
 /tests/2410936/
 
 # Editor files
