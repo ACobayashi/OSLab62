@@ -202,9 +202,71 @@ out:
     return ret;
 }
 
-//lab5 function3 YOUR CODE 
+//lab5 function3 2410936 (dup_mmap)
+int dup_mmap(struct mm_struct *to, struct mm_struct *from)
+{
+    assert(to != NULL && from != NULL && to != from);
+    assert(to->pgdir != NULL && from->pgdir != NULL);
+    assert(to->map_count == 0 && list_empty(&to->mmap_list));
 
+    list_entry_t *list = &from->mmap_list;
+    for (list_entry_t *le = list_next(list); le != list; le = list_next(le))
+    {
+        struct vma_struct *vma = le2vma(le, list_link);
+        struct vma_struct *copy = vma_create(vma->vm_start, vma->vm_end,
+                                           vma->vm_flags);
+        if (copy == NULL)
+        {
+            return -E_NO_MEM;
+        }
+        insert_vma_struct(to, copy);
+        // Share frames in the unpublished child without changing parent PTEs yet.
+        int ret = copy_range(to->pgdir, from->pgdir, vma->vm_start,
+                             vma->vm_end, 1);
+        if (ret != 0)
+        {
+            // copy_mm releases any mappings already prepared in the child.
+            return ret;
+        }
+    }
+    return 0;
+}
 
+// lab5 challenge 2410936: commit after all failure points, before the child can run.
+void cow_commit_mmap(struct mm_struct *to, struct mm_struct *from)
+{
+    list_entry_t *list = &to->mmap_list;
+    for (list_entry_t *le = list_next(list); le != list; le = list_next(le))
+    {
+        struct vma_struct *vma = le2vma(le, list_link);
+        uintptr_t va = vma->vm_start;
+        while (va < vma->vm_end)
+        {
+            pte_t *dst = get_pte(to->pgdir, va, 0);
+            if (dst == NULL)
+            {
+                va = ROUNDDOWN(va + PTSIZE, PTSIZE);
+                continue;
+            }
+            if (*dst & PTE_V)
+            {
+                pte_t *src = get_pte(from->pgdir, va, 0);
+                assert(src != NULL && (*src & PTE_V) &&
+                       PTE_ADDR(*src) == PTE_ADDR(*dst));
+                if (*src & (PTE_W | PTE_COW))
+                {
+                    assert((vma->vm_flags & VM_WRITE) &&
+                           (*src & (PTE_U | PTE_R)) == (PTE_U | PTE_R));
+                    *src = (*src & ~PTE_W) | PTE_COW;
+                    *dst = (*dst & ~PTE_W) | PTE_COW;
+                }
+            }
+            va += PGSIZE;
+        }
+    }
+    // The parent may still have writable translations from before fork.
+    flush_tlb();
+}
 
 void exit_mmap(struct mm_struct *mm)
 {
@@ -233,14 +295,109 @@ bool copy_from_user(struct mm_struct *mm, void *dst, const void *src, size_t len
     return 1;
 }
 
-bool copy_to_user(struct mm_struct *mm, void *dst, const void *src, size_t len)
+static bool is_cow_pte(pte_t pte)
 {
-    if (!user_mem_check(mm, (uintptr_t)dst, len, 1))
+    const pte_t required = PTE_V | PTE_U | PTE_R | PTE_COW;
+    return (pte & (required | PTE_W)) == required;
+}
+
+// The caller has checked the writable VMA and excluded other PTE updates.
+static int cow_make_writable(pde_t *pgdir, uintptr_t va, pte_t *pte)
+{
+    struct Page *old = pte2page(*pte);
+    assert(page_ref(old) > 0);
+    if (page_ref(old) == 1)
+    {
+        *pte = (*pte & ~PTE_COW) | PTE_W;
+        tlb_invalidate(pgdir, va);
+        return 0;
+    }
+
+    struct Page *page = alloc_page();
+    if (page == NULL)
+    {
+        return -E_NO_MEM;
+    }
+    memcpy(page2kva(page), page2kva(old), PGSIZE);
+    uint32_t perm = (*pte & PTE_USER) | PTE_W;
+    int ret = page_insert(pgdir, page, va, perm);
+    if (ret != 0)
+    {
+        free_page(page);
+    }
+    else if (perm & PTE_X)
+    {
+        asm volatile("fence.i" ::: "memory");
+    }
+    return ret;
+}
+
+// lab5 challenge 2410936: only a user store fault can retry through this path.
+int cow_handle_store_fault(struct mm_struct *mm, uintptr_t addr)
+{
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    int ret = -E_INVAL;
+    if (mm != NULL && user_mem_check(mm, addr, 1, 1))
+    {
+        uintptr_t va = ROUNDDOWN(addr, PGSIZE);
+        pte_t *pte = get_pte(mm->pgdir, va, 0);
+        if (pte != NULL && is_cow_pte(*pte))
+        {
+            ret = cow_make_writable(mm->pgdir, va, pte);
+        }
+    }
+    local_intr_restore(intr_flag);
+    return ret;
+}
+
+// lab5 challenge 2410936: validate every destination page without splitting it.
+bool user_write_check(struct mm_struct *mm, uintptr_t addr, size_t len)
+{
+    if (!user_mem_check(mm, addr, len, 1))
     {
         return 0;
     }
-    memcpy(dst, src, len);
+    if (mm != NULL)
+    {
+        const pte_t mask = PTE_V | PTE_U | PTE_R | PTE_W | PTE_COW;
+        for (uintptr_t va = ROUNDDOWN(addr, PGSIZE); va < addr + len; va += PGSIZE)
+        {
+            const pte_t *pte = get_pte(mm->pgdir, va, 0);
+            if (pte == NULL || ((*pte & mask) != (mask & ~PTE_COW) && !is_cow_pte(*pte)))
+            {
+                return 0;
+            }
+        }
+    }
     return 1;
+}
+
+// lab5 challenge 2410936: kernel copyout must also break COW before writing.
+bool copy_to_user(struct mm_struct *mm, void *dst, const void *src, size_t len)
+{
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    uintptr_t addr = (uintptr_t)dst;
+    bool ok = user_write_check(mm, addr, len);
+    if (ok && mm != NULL)
+    {
+        for (uintptr_t va = ROUNDDOWN(addr, PGSIZE); va < addr + len; va += PGSIZE)
+        {
+            pte_t *pte = get_pte(mm->pgdir, va, 0);
+            if (is_cow_pte(*pte) && cow_make_writable(mm->pgdir, va, pte) != 0)
+            {
+                ok = 0;
+                break;
+            }
+        }
+    }
+    if (ok)
+    {
+        memcpy(dst, src, len);
+    }
+    local_intr_restore(intr_flag);
+    return ok;
 }
 
 // vmm_init - initialize virtual memory management

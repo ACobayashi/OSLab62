@@ -200,7 +200,12 @@ static inline void trap_dispatch(struct trapframe *tf)
     }
     else
     {
-        // exceptions
+        // lab5 challenge 2410936: retry a resolved user store at the same EPC.
+        if (tf->cause == CAUSE_STORE_PAGE_FAULT && !trap_in_kernel(tf) &&
+            current != NULL && cow_handle_store_fault(current->mm, tf->tval) == 0)
+        {
+            return;
+        }
         exception_handler(tf);
     }
 }

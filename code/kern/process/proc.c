@@ -382,9 +382,47 @@ copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapframe *tf)
     proc->context.sp = (uintptr_t)proc->tf;
 }
 
-//lab5 function3 YOUR CODE update copy_mm
+static void release_exec_mm(struct mm_struct *mm);
 
+//lab5 function3 2410936 update copy_mm
+static int
+copy_mm(uint32_t clone_flags, struct proc_struct *proc)
+{
+    struct mm_struct *old_mm = current->mm;
+    struct mm_struct *mm = old_mm;
+    assert(proc->mm == NULL);
+    if (old_mm == NULL)
+    {
+        return 0;
+    }
 
+    if (!(clone_flags & CLONE_VM))
+    {
+        if ((mm = mm_create()) == NULL)
+        {
+            return -E_NO_MEM;
+        }
+        int ret = setup_pgdir(mm);
+        if (ret != 0)
+        {
+            mm_destroy(mm);
+            return ret;
+        }
+        // do_fork holds the source lock through preparation and COW commit.
+        ret = dup_mmap(mm, old_mm);
+        if (ret != 0)
+        {
+            // The unpublished mm owns all partial VMAs and page tables.
+            release_exec_mm(mm);
+            return ret;
+        }
+    }
+
+    mm_count_inc(mm);
+    proc->mm = mm;
+    proc->pgdir = PADDR(mm->pgdir);
+    return 0;
+}
 
 //lab5 function2 2410673
 static void
@@ -639,8 +677,68 @@ do_execve(const char *name, size_t len, unsigned char *binary, size_t size)
 }
 
 
-//lab5 function3 YOUR CODE
+//lab5 function3 2410936 (do_fork)
+int
+do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
+{
+    if (nr_process >= MAX_PROCESS)
+    {
+        return -E_NO_FREE_PROC;
+    }
 
+    struct proc_struct *proc = alloc_proc();
+    if (proc == NULL)
+    {
+        return -E_NO_MEM;
+    }
+    proc->parent = current;
+    int ret = setup_kstack(proc);
+    if (ret != 0)
+    {
+        goto failed_proc;
+    }
+    // lab5 challenge 2410936: prepare then commit while the child is unpublished.
+    struct mm_struct *source = (clone_flags & CLONE_VM) ? NULL : current->mm;
+    lock_mm(source);
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    if ((ret = copy_mm(clone_flags, proc)) != 0)
+    {
+        goto failed_copy;
+    }
+    copy_thread(proc, stack, tf);
+
+    // Acquiring the source mm lock may have allowed another fork to run.
+    if (nr_process >= MAX_PROCESS)
+    {
+        ret = -E_NO_FREE_PROC;
+        goto failed_mm;
+    }
+    if (source != NULL)
+    {
+        cow_commit_mmap(proc->mm, source);
+    }
+    ret = proc->pid = get_pid();
+    hash_proc(proc);
+    set_links(proc);
+    wakeup_proc(proc);
+    unlock_mm(source);
+    local_intr_restore(intr_flag);
+    return ret;
+
+failed_mm:
+    if (proc->mm != NULL && mm_count_dec(proc->mm) == 0)
+    {
+        release_exec_mm(proc->mm);
+    }
+failed_copy:
+    unlock_mm(source);
+    local_intr_restore(intr_flag);
+    put_kstack(proc);
+failed_proc:
+    kfree(proc);
+    return ret;
+}
 
 //lab5 function4 2410933
 int
@@ -743,27 +841,10 @@ do_wait(int pid, int *code_store)
     }
 
     struct mm_struct *mm = current->mm;
-    if (code_store != NULL)
+    // lab5 challenge 2410936: preflight accepts COW; copyout splits only when needed.
+    if (code_store != NULL && !user_write_check(mm, (uintptr_t)code_store, sizeof(*code_store)))
     {
-        uintptr_t addr = (uintptr_t)code_store;
-        if (!user_mem_check(mm, addr, sizeof(*code_store), 1))
-        {
-            return -E_INVAL;
-        }
-        if (mm != NULL)
-        {
-            // An authorized VMA can still contain an unmapped page.
-            uintptr_t end = addr + sizeof(*code_store);
-            for (uintptr_t va = ROUNDDOWN(addr, PGSIZE); va < end; va += PGSIZE)
-            {
-                const pte_t *pte = get_pte(mm->pgdir, va, 0);
-                if (pte == NULL || (*pte & (PTE_V | PTE_U | PTE_W)) !=
-                                   (PTE_V | PTE_U | PTE_W))
-                {
-                    return -E_INVAL;
-                }
-            }
-        }
+        return -E_INVAL;
     }
 
     bool intr_flag;
