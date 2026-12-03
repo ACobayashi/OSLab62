@@ -2,27 +2,27 @@
 完整提示词同时收录在正文相应章节。以下按成员给出任务与索引。 [实验报告](report.md)
 | 编号 | 负责人 | 任务 | 正文 |
 |---|---|---|---|
-| [HYC-P0](#hyc-p0) | 2410673 韩羽宸 | 个人总任务 | [4.2.1](report.md#hyc-p0) |
-| [HYC-P1](#hyc-p1) | 2410673 韩羽宸 | PCB 初值 | [4.2.1](report.md#hyc-p1) |
-| [HYC-P2](#hyc-p2) | 2410673 韩羽宸 | 内核线程入口与现场 | [4.2.1](report.md#hyc-p2) |
-| [HYC-P3](#hyc-p3) | 2410673 韩羽宸 | 启动等待与回收 | [4.2.1](report.md#hyc-p3) |
-| [HYC-P4](#hyc-p4) | 2410673 韩羽宸 | 选择内嵌 ELF | [4.2.1](report.md#hyc-p4) |
-| [HYC-P5](#hyc-p5) | 2410673 韩羽宸 | 首次 Trap 返回 | [4.2.1](report.md#hyc-p5) |
-| [HYC-P6](#hyc-p6) | 2410673 韩羽宸 | 地址空间替换 | [4.2.1](report.md#hyc-p6) |
-| [HYC-P7](#hyc-p7) | 2410673 韩羽宸 | ELF 装载与回滚 | [4.2.1](report.md#hyc-p7) |
-| [MYX-P1](#myx-p1) | 2410933 马禹翔 | 系统调用入口与分发 | [4.1](report.md#myx-p1) |
-| [MYX-P2](#myx-p2) | 2410933 马禹翔 | 等待与回收 | [4.2.2](report.md#myx-p2) |
-| [MYX-P3](#myx-p3) | 2410933 马禹翔 | 退出、让出和终止 | [4.4](report.md#myx-p3) |
-| [MYX-P4](#myx-p4) | 2410933 马禹翔 | 双 GDB 跟踪 getpid | [4.5.2](report.md#myx-p4) |
-| [LZY-P1](#lzy-p1) | 2410936 林子媛 | 创建子进程 | [4.3](report.md#lzy-p1) |
-| [LZY-P2](#lzy-p2) | 2410936 林子媛 | 复制或共享地址空间 | [4.3](report.md#lzy-p2) |
-| [LZY-P3](#lzy-p3) | 2410936 林子媛 | 复制 VMA | [4.3](report.md#lzy-p3) |
-| [LZY-P4](#lzy-p4) | 2410936 林子媛 | 逐页复制与共享 | [4.3](report.md#lzy-p4) |
-| [LZY-P5](#lzy-p5) | 2410936 林子媛 | 分层验证进程复制 | [5.3](report.md#lzy-p5) |
-| [LZY-P6](#lzy-p6) | 2410936 林子媛 | 定位返回值与回收断言 | [5.3](report.md#lzy-p6) |
-| [LZY-P7](#lzy-p7) | 2410936 林子媛 | 全组整合后的回归 | [5.3](report.md#lzy-p7) |
-| [LZY-P8](#lzy-p8) | 2410936 林子媛 | 双 GDB 对齐同一次 fork | [4.5.2](report.md#lzy-p8) |
-| [LZY-P9](#lzy-p9) | 2410936 林子媛 | COW 实现、状态与验证 | [4.6](report.md#lzy-p9) |
+| [HYC-P0](#hyc-p0) | 2410673 韩羽宸 | 个人总任务 | [模块二 · 启动与装载](report.md#hyc-p0) |
+| [HYC-P1](#hyc-p1) | 2410673 韩羽宸 | PCB 初值 | [模块二 · 启动与装载](report.md#hyc-p1) |
+| [HYC-P2](#hyc-p2) | 2410673 韩羽宸 | 内核线程入口与现场 | [模块二 · 启动与装载](report.md#hyc-p2) |
+| [HYC-P3](#hyc-p3) | 2410673 韩羽宸 | 启动等待与回收 | [模块二 · 启动与装载](report.md#hyc-p3) |
+| [HYC-P4](#hyc-p4) | 2410673 韩羽宸 | 选择内嵌 ELF | [模块二 · 启动与装载](report.md#hyc-p4) |
+| [HYC-P5](#hyc-p5) | 2410673 韩羽宸 | 首次 Trap 返回 | [模块二 · 启动与装载](report.md#hyc-p5) |
+| [HYC-P6](#hyc-p6) | 2410673 韩羽宸 | 地址空间替换 | [模块二 · 启动与装载](report.md#hyc-p6) |
+| [HYC-P7](#hyc-p7) | 2410673 韩羽宸 | ELF 装载与回滚 | [模块二 · 启动与装载](report.md#hyc-p7) |
+| [MYX-P1](#myx-p1) | 2410933 马禹翔 | 系统调用入口与分发 | [模块一 · 系统调用](report.md#myx-p1) |
+| [MYX-P2](#myx-p2) | 2410933 马禹翔 | 等待与回收 | [模块二 · 等待与回收](report.md#myx-p2) |
+| [MYX-P3](#myx-p3) | 2410933 马禹翔 | 退出、让出和终止 | [模块四 · 进程控制](report.md#myx-p3) |
+| [MYX-P4](#myx-p4) | 2410933 马禹翔 | 双 GDB 跟踪 getpid | [练习 · GDB 跟踪](report.md#myx-p4) |
+| [LZY-P1](#lzy-p1) | 2410936 林子媛 | 创建子进程 | [模块三 · 进程复制](report.md#lzy-p1) |
+| [LZY-P2](#lzy-p2) | 2410936 林子媛 | 复制或共享地址空间 | [模块三 · 进程复制](report.md#lzy-p2) |
+| [LZY-P3](#lzy-p3) | 2410936 林子媛 | 复制 VMA | [模块三 · 进程复制](report.md#lzy-p3) |
+| [LZY-P4](#lzy-p4) | 2410936 林子媛 | 逐页复制与共享 | [模块三 · 进程复制](report.md#lzy-p4) |
+| [LZY-P5](#lzy-p5) | 2410936 林子媛 | 分层验证进程复制 | [模块三 · 验证与回归提示词](report.md#lzy-p5) |
+| [LZY-P6](#lzy-p6) | 2410936 林子媛 | 定位返回值与回收断言 | [模块三 · 验证与回归提示词](report.md#lzy-p6) |
+| [LZY-P7](#lzy-p7) | 2410936 林子媛 | 全组整合后的回归 | [模块三 · 验证与回归提示词](report.md#lzy-p7) |
+| [LZY-P8](#lzy-p8) | 2410936 林子媛 | 双 GDB 对齐同一次 fork | [练习 · GDB 跟踪](report.md#lzy-p8) |
+| [LZY-P9](#lzy-p9) | 2410936 林子媛 | COW 实现、状态与验证 | [Challenge · COW](report.md#lzy-p9) |
 
 <a id="prompt-2410673"></a>
 
