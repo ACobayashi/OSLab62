@@ -1,10 +1,10 @@
 # Lab5 用户程序
 
-- [起始代码和待做函数](code/README.md)
-- [三人分工](report/lab5三人分工.md)
-- [总报告大纲](report/汇总.md)
-- [韩羽宸个人大纲](report/2410673_韩羽宸.md)
-- [马禹翔个人大纲](report/2410933_马禹翔.md)
-- [林子媛个人大纲](report/2410936_林子媛.md)
+本实验包含用户进程启动与 ELF 装载、系统调用、进程复制、退出与回收，以及写时复制扩展。
 
-实验在 `code/` 内构建，截图按学号放入 `report/images/`。
+- [实验报告与三人分工](report/report.md)
+- [三人 Prompt 汇总](report/prompt.md)
+- [实验代码与构建](code/README.md)
+- [COW 专项测试](tests/cow/README.md)
+
+示例截图按学号归档在 [report/images](report/images/)。

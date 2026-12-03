@@ -1,6 +1,4 @@
-# Lab5 用户程序 · 小组合稿
-
-已合入 2410673 韩羽宸的个人正文、提示词和验证记录。马禹翔、林子媛的章节按原大纲保留，等待各自正文及正式联调评分。
+# Lab5 实验报告 · 用户程序
 
 ## 实验基本信息
 
@@ -8,32 +6,60 @@
 |---|---|
 | 实验名称 | Lab5 用户程序 |
 | 小组成员 | 2410673 韩羽宸、2410933 马禹翔、2410936 林子媛 |
-| 本人职责 | 首个用户进程启动与装载、预加载思考题、个人验证及报告统稿 |
-| 当前阶段 | 本人实现和隔离验证完成，小组联调与最终评分待完成 |
+| 合稿依据 | 三位成员的个人报告、COW 设计与测试，以及验收修复提交 `38646fc` |
+| 配套材料 | [Prompt 汇总](prompt.md) · [COW 专项测试](../tests/cow/README.md) |
 
-[三人分工](lab5三人分工.md)
+<a id="team-roles"></a>
+
+### 小组分工
+
+| 成员 | 实现与验证 | 报告 |
+|---|---|---|
+| 2410673 韩羽宸 | PCB 初值、内核线程、init 与 user 启动、ELF 装载和首次返回 U 态。使用 `hello`、`testbss` 及 GDB 验证 | 4.2.1、4.5.1、5.2、5.5，汇总正文及提示词 |
+| 2410933 马禹翔 | 系统调用入口和分发、`do_wait`、退出/让出/终止、双 GDB、整合回归与评分 | 第三部分、4.1、4.2.2、4.4、4.5.2、5.1、5.4 |
+| 2410936 林子媛 | `do_fork`、`copy_mm`、`dup_mmap`、`copy_range`、COW Challenge 以及进程复制和双 GDB 观察 | 第一部分、4.3、4.5.2 的 fork 观察、4.6、5.3 |
 
 ## 一、实验目的
 
-**负责人** 2410936 林子媛
+Lab5 先把用户 ELF 装入新页表并准备好返回用户态的现场，再让用户程序通过 `ecall` 请求内核服务。以 `fork` 为例：内核复制地址空间和寄存器现场，登记子进程；父子从同一段用户代码继续执行，却收到不同返回值。最后，子进程退出，父进程通过 `waitpid` 取得退出状态并完成回收。
 
-[说明从内核线程到用户进程增加了哪些机制，以及用户态、系统调用、进程复制和生命周期管理之间的关系。]
+我验证了其中三个不同的问题：一次调用怎样得到两个返回值；相同虚拟地址上的写入会不会影响另一个进程；所有子进程回收后，物理页是否真的回到创建前的数量。
+
+在此基础上实现写时复制，并检验共享物理页在用户写入、内核代写及退出时的权限变化和引用计数。
 
 ## 二、实验环境
 
-| 成员 | 系统、工具链和必要配置 | AI 工具 | 底层模型 |
-|---|---|---|---|
-| 2410673 韩羽宸 | Windows / WSL2 Ubuntu-22.04，RISC-V GCC 10.2.0，QEMU 7.0.0，OpenSBI v1.0，GDB 12.1，Make 4.3 | OpenAI Codex | 未单独记录可核验版本 |
-| 2410933 马禹翔 | [实际环境与版本] | [实际工具] | [实际模型] |
-| 2410936 林子媛 | [实际环境与版本] | [实际工具] | [实际模型] |
+### 2.1 系统、工具链与调试环境
 
-[按各人实际使用情况记录宿主系统、Linux 或 WSL 环境、RISC-V GCC、QEMU、OpenSBI、GDB、Make 和必要配置。]
+| 成员 | 系统与运行环境 | 编译与调试 |
+|---|---|---|
+| 韩羽宸 | Windows，WSL2 Ubuntu-22.04，Linux `6.6.87.2-microsoft-standard-WSL2`。QEMU `virt` 单 hart、128 MiB | RISC-V GCC 10.2.0、GNU Make 4.3、QEMU 7.0.0、OpenSBI v1.0、`gdb-multiarch` 12.1 |
+| 马禹翔 | Windows 通过 SSH 别名 `os-vm` 连接 Ubuntu 26.10 虚拟机 | RISC-V GCC 15.3.0、GNU Make 4.4.1、QEMU 4.1.1、OpenSBI 0.4、GDB 17.2，模拟器调试使用带符号的 QEMU |
+| 林子媛 | macOS arm64、Docker Ubuntu 22.04.2 LTS aarch64。QEMU `virt` 单 hart、128 MiB、Sv39、4 KiB 页 | RISC-V GCC 10.2.0、GNU Make 4.3。进程复制与 COW 专项使用 QEMU 6.2.0、OpenSBI 0.9 和 `gdb-multiarch` 12.1，双 GDB 报告另记录 QEMU 4.1.1 源码观察 |
 
-## 三、实验整体逻辑
+### 2.2 AI 工具与 Prompt
 
-**负责人** 2410933 马禹翔
+| 成员 | AI 工具与版本记录 | 用途 |
+|---|---|---|
+| 韩羽宸 | OpenAI Codex，底层模型版本无单独可核验记录 | 总任务 Prompt，逐函数 SPEC 与复盘，隔离验证及截图 |
+| 马禹翔 | Codex，GPT-6 系列 | 系统调用与进程控制实现，双 GDB 和整合验收 |
+| 林子媛 | OpenAI Codex，GPT-5.6 | 进程复制、失败回滚、双 GDB 与 COW 实现和验收 |
 
-[结合源码建立调用链。依次说明内核初始化、首次装载与返回 U 态、系统调用及返回、fork 的子进程创建、退出和等待回收。对照公共准备、模板已有函数和各人本次实现，写明每段用到的输入状态。]
+正文按任务收录完整的四段式 Prompt。韩羽宸的总任务原文与逐函数复盘稿保留原有区分。 [Prompt 索引](prompt.md)
+
+## 三、实验整体逻辑分析
+
+### 3.1 从启动、系统调用到回收
+
+内核完成物理页分配、页表、Trap 和时钟初始化后，`proc_init()` 建立 idle 和 init。调度器选中 init 后，`init_main()` 创建过渡线程 `user_main()`。`kernel_execve()` 进入 `do_execve()` 和 `load_icode()`，装载内嵌用户 ELF、创建用户栈并设置 Trap frame，最后经 `forkrets → __trapret → sret` 进入 U 态。
+
+用户程序通过库函数执行 `ecall`，硬件转入 S 态，`SAVE_ALL` 将寄存器保存到内核栈。内核完成系统调用分发，并在返回前检查进程是否需要退出或调度。普通 `fork` 为子进程建立独立用户地址空间和现场。父进程从系统调用得到子 PID，子进程首次运行时从同一调用返回，`a0` 为 0。退出进程通过 `do_exit()` 释放用户地址空间并成为僵尸进程，父进程调用 `do_wait()` 读取退出码并完成回收。
+
+### 3.2 模块衔接
+
+- 模块一读取 Trap frame 中的系统调用编号和参数，将结果写回 `a0`。模块二建立用户地址空间并准备首次执行现场，`do_wait()` 负责子进程最终回收。
+- 模块三实现子进程创建、VMA 复制与页映射。COW 扩展在保留独立页表的基础上共享初始物理帧，并在写入时维护权限与引用。
+- 模块四处理退出、主动让出 CPU 和终止请求。进程退出进入僵尸态，父进程回收 PCB 和内核栈，init 检查最终的进程关系与空闲页。
 
 ## 四、实验内容与实现
 
@@ -41,27 +67,43 @@
 
 **负责人** 2410933 马禹翔
 
-**核心理解** [对照 `user/libs/syscall.c`、`libs/unistd.h`、`kern/trap/trap.c` 和 `kern/syscall/syscall.c`，说明调用号、参数、返回值、`sepc` 更新、分发边界和用户指针检查。列出九个封装与内核接口的对应关系。]
+`user/libs/syscall.c` 把调用号放入 `a0`，五个可能的参数放入 `a1–a5`。U 态 `ecall` 的异常号为 8，`exception_handler()` 将保存的 `sepc` 加 4，交给 `syscall()`。分发前检查完整 64 位调用号及表项是否为空，非法调用返回 `-E_INVAL`。U 态的其他异常进入进程退出路径。系统调用参数中的用户指针在真正访问它的进程管理函数中校验。
 
-**SPEC 与设计过程** [记录从手册和源码提取的输入输出、关键约束、边界及预期验证，说明写法和修改理由。]
+| 内核封装 | 实际操作 |
+|---|---|
+| `sys_exit` | `do_exit(error_code)` |
+| `sys_fork` | `do_fork(0, tf->gpr.sp, tf)` |
+| `sys_wait` | `do_wait(pid, code_store)` |
+| `sys_exec` | `do_execve(name, len, binary, size)` |
+| `sys_yield` | `do_yield()` |
+| `sys_kill` | `do_kill(pid)` |
+| `sys_getpid` | 返回 `current->pid` |
+| `sys_putc` | 输出一个字符，成功返回 0 |
+| `sys_pgdir` | 显示当前进程有效用户映射的虚拟页地址和 R/W/X 权限 |
 
-**最终提示词** [填写实际使用的版本，并记录从初稿到定稿的调整。]
+**SPEC 与设计过程**。根据用户库和 `libs/unistd.h` 确定寄存器约定，再检查每个内核接口的参数。分发层的输入是当前 Trap frame，输出是写回 `a0` 的结果。普通异常和系统调用分别结束于进程退出或正常 Trap 返回。
+
+<a id="myx-p1"></a>
+
+#### MYX-P1 · 系统调用入口与分发
 
 ```text
 [PROMPT]
-[本人对任务的理解、初步方案以及请 AI 协助的问题。]
+完成 Lab5 的系统调用入口和分发，解释用户请求如何进入内核并得到返回值。
 
 [RELY]
-[相关接口、源码位置、调用约定和数据结构。]
+参考 user/libs/syscall.c、libs/unistd.h、kern/trap/trap.c、kern/syscall/syscall.c、
+current->tf 和模块二、三、四的进程接口。
 
 [GUARANTEE]
-[需要保持的接口、状态约束和修改范围。]
+沿用 a0–a5 调用约定和已有内核态异常处理。保留 lab5 标记并按指导书填写实际实现者的学号。
+用户指针由实际访问它的处理函数校验。页表输出仅展示有效的用户映射与权限。
 
 [SPECIFICATION]
-[预期行为、失败路径和验收方法。]
+U 态 ecall 将保存的 sepc 加 4，按调用号调用对应的九个封装之一。
+空表项和越界返回 -E_INVAL，处理结果写回 a0。
+通过课程的非法调用号检查，并用 GDB 跟踪 getpid 的进入与返回。
 ```
-
-**实现或分析迭代** [按实际次数记录触发条件、问题、原因、修正和复测结果，写明验证范围。]
 
 ### 4.2 功能模块二 · 创建和装载首个用户进程
 
@@ -114,11 +156,15 @@ init_main → do_wait → 回收检查 → 调度
 
 **SPEC 与设计过程**
 
-我先从手册抽出启动链，再按源码中的实际接口，把“启动首个用户进程”拆成七组输入、输出、成功状态和失败路径。对装载器重点核对内存边界、文件偏移、权限、BSS 和回滚。对首次运行用 GDB 核对入口、栈和 SPP，再用实际用户程序输出交叉验证。 [逐函数 SPEC](evidence/2410673/SPEC.md) · [正式源码](../code/kern/process/proc.c)
+韩羽宸先从手册抽出启动链，再按源码中的实际接口，把“启动首个用户进程”拆成七组输入、输出、成功状态和失败路径。对装载器重点核对内存边界、文件偏移、权限、BSS 和回滚。对首次运行用 GDB 核对入口、栈和 SPP，再用实际用户程序输出交叉验证。 [逐函数 SPEC](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/SPEC.md) · [正式源码](../code/kern/process/proc.c)
 
 **最终提示词**
 
 以下原样收录本轮使用的四段式提示词。4.5.1 的分析及 5.2 的验证都采用其中的对应规格。
+
+<a id="hyc-p0"></a>
+
+##### HYC-P0 · 个人总任务
 
 ```text
 [PROMPT]
@@ -307,85 +353,159 @@ proc_init() 创建 initproc 后，由调度器选择它运行。user_main() 在�
 
 首次隔离运行选择了默认 `exit`。程序打印 “I am the parent. Forking the child...” 后请求 `SYS_fork`，最初的测试分发因此报 `unexpected test syscall 2`。核对 `user/exit.c` 后，把该点作为默认程序启动的观察终点。完整的用户 fork 留给组内联调，装载、执行和回收改用 `hello` 与 `testbss` 分别验证。这次改动在隔离验证代码中。
 
-调试时首次用 `stepi` 越过 `sret`，GDB 没有按预期停住。复测分别在 `sret` 和用户 `_start` 设置硬件断点，核对两处 PC 和 SP。这个调整改变的是观察方法，正式的 Trap 返回代码保持同一版。 [GDB 日志](evidence/2410673/gdb-first-user.log)
+调试时首次用 `stepi` 越过 `sret`，GDB 没有按预期停住。复测分别在 `sret` 和用户 `_start` 设置硬件断点，核对两处 PC 和 SP。这个调整改变的是观察方法，正式的 Trap 返回代码保持同一版。 [GDB 日志](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/gdb-first-user.log)
 
 #### 4.2.2 等待并回收子进程
 
 **负责人** 2410933 马禹翔
 
-**核心理解** [说明 `do_wait()` 按 PID 或等待任意子进程的流程，覆盖退出码指针、无匹配子进程、`WT_CHILD` 睡眠与唤醒，以及回收 PID、链表、内核栈和 PCB 的顺序。]
+`do_wait()` 用 PID 0 表示任意子进程，正 PID 只匹配当前进程的指定子进程。非空退出码指针先检查 VMA 写权限和有效、用户可写的 PTE，再进入等待。匹配的子进程尚未退出时，当前进程在关中断的状态下设置 `PROC_SLEEPING` 与 `WT_CHILD`，并切换出去。唤醒后重新扫描，找到僵尸进程时先写退出码，再注销 PID 哈希和进程树，最后释放子进程的内核栈和 PCB。无匹配子进程返回 `-E_BAD_PROC`。
 
-**SPEC 与设计过程** [记录从手册和源码提取的输入输出、关键约束、边界及预期验证，说明写法和修改理由。]
+**SPEC 与设计过程**。以父子关系、退出码写入和睡眠唤醒作为三个约束。把参数检查放在睡眠之前，写回放在移除僵尸进程之前。用户地址失效时保留待回收的子进程。
 
-**最终提示词** [填写实际使用的版本，并记录从初稿到定稿的调整。]
+<a id="myx-p2"></a>
+
+##### MYX-P2 · 等待与回收
 
 ```text
 [PROMPT]
-[本人对任务的理解、初步方案以及请 AI 协助的问题。]
+实现 do_wait，贯通 init 等待和用户 waitpid，记录退出码写回及资源回收条件。
 
 [RELY]
-[相关接口、源码位置、调用约定和数据结构。]
+参考 proc_struct 的 parent、cptr、optr、yptr、exit_code 和 wait_state。
+复用 user_mem_check、get_pte、copy_to_user、unhash_proc、remove_links、
+put_kstack、wakeup_proc 和 schedule。
 
 [GUARANTEE]
-[需要保持的接口、状态约束和修改范围。]
+只回收当前进程的僵尸子进程。退出码地址无效时保留该子进程。
+关中断保护父子链表和睡眠状态的切换。
 
 [SPECIFICATION]
-[预期行为、失败路径和验收方法。]
+支持指定 PID、任意子进程、无匹配返回和中止等待。
+按退出码写回、注销进程、释放内核栈和 PCB 的顺序回收。
+用 exit、badarg 和 waitkill 核对退出码、非法地址以及唤醒后回收。
 ```
-
-**实现或分析迭代** [按实际次数记录触发条件、问题、原因、修正和复测结果，写明验证范围。]
 
 ### 4.3 功能模块三 · 复制用户进程
 
 **负责人** 2410936 林子媛
 
-**核心理解** [串起 `do_fork()`、`copy_mm()`、`dup_mmap()`、`copy_range()`。说明内核线程路径、`CLONE_VM`、VMA 和页表的复制粒度，核对父子返回值、进程树登记、权限、页引用和内存不足时的回滚。]
+基础阶段以逐页复制实现普通 `fork`。最终分支启用 COW 后，普通 `fork` 改用共享帧和延迟复制，流程见 [4.6](#cow-design)。下表记录基础阶段的四层接口与资源边界。
 
-**SPEC 与设计过程** [记录从手册和源码提取的输入输出、关键约束、边界及预期验证，说明写法和修改理由。]
+普通用户 `fork` 沿 `do_fork → copy_mm → dup_mmap → copy_range` 向下执行。四层分别处理进程、地址空间、虚拟区间和物理页。SPEC 先确定每一层成功后的交付内容，再规定失败时的回收责任。
 
-**最终提示词** [填写实际使用的版本，并记录从初稿到定稿的调整。]
+| 本人函数                                     | 实现与边界                                                                                                                                                                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`do_fork`](../code/kern/process/proc.c) | 先申请 PCB、内核栈和地址空间，再用已有的 `copy_thread` 准备子现场（子 `a0=0`）。复制地址空间可能等待锁，因此在关本地中断的登记区再次检查进程数上限，然后取 PID、入哈希、由 `set_links` 登记父子/兄弟关系和计数，最后唤醒。父调用者得到子 PID；失败则撤回本次 mm 引用、栈和 PCB。 |
+| [`copy_mm`](../code/kern/process/proc.c) | 父 `mm==NULL` 时保留内核线程的启动页表；`CLONE_VM` 只共享已有 mm 并增加一次引用；普通 `fork` 才新建 mm 和根页表，在源 mm 锁内调用 `dup_mmap`。复制成功后才把 mm 和页表根物理地址写入子 PCB；失败先解锁，再回收尚未发布的对象。                       |
+| [`dup_mmap`](../code/kern/mm/vmm.c)      | 对每个源 VMA 新建节点，复制起止地址和完整 `vm_flags`。`insert_vma_struct` 维护顺序、归属和数量，不能再手动加一。对每个区间调用 `copy_range(..., 0)`；合法但没有驻留页的区间仍保留 VMA。                                           |
+| [`copy_range`](../code/kern/mm/pmm.c)    | 在页对齐的 `[start,end)` 内只查询源页表，不创建源映射。空洞跳过；有效页分配新物理页、复制完整 `PGSIZE` 字节，再以源 PTE 的 `PTE_USER` 位（R/W/X/U/V）建立映射。`page_insert` 管理页引用；插入失败只释放本次尚未映射的私有页。                      |
+
+#### 基础实现提示词
+
+<a id="lzy-p1"></a>
+
+##### LZY-P1 · 创建子进程
 
 ```text
 [PROMPT]
-[本人对任务的理解、初步方案以及请 AI 协助的问题。]
+只实现 proc.c 的 do_fork(clone_flags, stack, tf)。把一次创建分成“准备资源”和“让调度器看见子进程”两个阶段，说明每条失败路径归还什么。
 
 [RELY]
-[相关接口、源码位置、调用约定和数据结构。]
+current 和父 tf 有效。已有 alloc_proc、setup_kstack、copy_mm、copy_thread、hash_proc、set_links、wakeup_proc。copy_thread 设置子 a0 和首次现场；set_links 已维护亲属链、全局链和 nr_process。
 
 [GUARANTEE]
-[需要保持的接口、状态约束和修改范围。]
+不改父 tf，不重复增加计数，不发布半成品。内核线程、CLONE_VM 和普通 fork 均沿原接口创建，不改启动和系统调用模块。
 
 [SPECIFICATION]
-[预期行为、失败路径和验收方法。]
+先查进程上限，再准备 PCB、parent、内核栈、地址空间和线程现场。copy_mm 可能等待源锁，故在保存并关闭本地中断后复查上限；再依次取 PID、入哈希、链接、唤醒并恢复中断。成功时父得子 PID、子得 0；失败返回真实错误，按 mm 引用、栈、PCB 的逆序清理，不留下子进程记录。
 ```
 
-**实现或分析迭代** [按实际次数记录触发条件、问题、原因、修正和复测结果，写明验证范围。]
+<a id="lzy-p2"></a>
+
+##### LZY-P2 · 复制或共享地址空间
+
+```text
+[PROMPT]
+只实现 proc.c 的 copy_mm(clone_flags, proc)。用三种父地址空间状态推导子 PCB 应得到什么，不把所有创建都写成深拷贝。
+
+[RELY]
+新子 PCB 尚未发布，mm 为 NULL，pgdir 初值为启动根页表。可复用 mm_create、setup_pgdir、lock_mm/unlock_mm、dup_mmap、mm_count_inc、PADDR 和已有的 release_exec_mm。
+
+[GUARANTEE]
+不改父映射或权限；先取得完整 mm，再发布到子 PCB。每次加锁必解锁；失败时不能减掉父进程的有效引用。
+
+[SPECIFICATION]
+父 mm 为 NULL：成功且不分配用户空间。指定 CLONE_VM：共享 mm、只增一次引用。普通 fork：新建 mm 和根页表，持源 mm 锁复制 VMA 和页面。成功才写 proc->mm 与根页表物理地址；根页表建立失败或复制到一半失败时，按已取得资源分别回收，子 PCB 维持原状态。
+```
+
+<a id="lzy-p3"></a>
+
+##### LZY-P3 · 复制 VMA
+
+```text
+[PROMPT]
+只实现 vmm.c 的 dup_mmap(to, from)。区分“复制合法的虚拟区间”和“复制区间内已经驻留的页”。
+
+[RELY]
+源、目标 mm 不同且根页表有效；目标是空 mm，调用者已锁住源 mm。vma_create 建节点；insert_vma_struct 负责排序、vm_mm 和 map_count；copy_range 负责映射。
+
+[GUARANTEE]
+源 VMA、页表和内容只读，不复用源链表节点，不重复加锁或增加 map_count。
+
+[SPECIFICATION]
+对每个源 VMA 复制起止地址和全部 vm_flags，插入目标并调用 copy_range(..., share=0)。空 mm 可成功；有 VMA 无驻留页时保留描述但不补页。建节点失败返回 -E_NO_MEM，页复制失败原样上传；已插入的部分属于目标 mm，由上层统一清理。
+```
+
+<a id="lzy-p4"></a>
+
+##### LZY-P4 · 逐页复制与共享
+
+```text
+[PROMPT]
+只实现 pmm.c 的 copy_range(to, from, start, end, share)。分别说明空洞、私有页、显式共享页和插入失败时的所有权。
+
+[RELY]
+根页表不同且目标尚未映射；[start,end) 页对齐且在合法用户区间。使用 get_pte(...,0)、pte2page、alloc_page、page2kva、page_insert 与本版 PTE_USER 掩码。
+
+[GUARANTEE]
+不创建源页表，不提升权限，不填空洞。page_insert 已维护引用，调用者不能再加一次。显式共享不是 COW。
+
+[SPECIFICATION]
+源表不存在时跳至下一段，不处理无效 PTE。普通 fork 为有效页分配新页，复制 PGSIZE 字节，以原 R/W/X/U/V 位建立映射；显式共享则映射源物理页。分配失败返回 -E_NO_MEM；插入失败只释放尚未映射的新私有页，不释放源页，不重复清理已归目标 mm 的页。
+```
 
 ### 4.4 功能模块四 · 进程控制
 
 **负责人** 2410933 马禹翔
 
-**核心理解** [结合 `do_exit()`、`do_yield()`、`do_kill()`、`do_wait()` 和 Trap 返回说明退出、让出和终止。核对僵尸状态、父进程唤醒、子进程托管、退出标志和资源释放。]
+`do_exit()` 在切到内核页表后减少 `mm` 引用计数，最后一个引用消失时复用装载模块已有的地址空间清理函数。进程保存退出码、变为僵尸、唤醒正在等待的父进程。遗留子进程转交 init，僵尸子进程转交时会唤醒等待中的 init。退出进程交出 CPU，父进程释放其内核栈和 PCB。
 
-**SPEC 与设计过程** [记录从手册和源码提取的输入输出、关键约束、边界及预期验证，说明写法和修改理由。]
+`do_yield()` 设置 `need_resched`，由用户 Trap 返回路径调度。`do_kill()` 设置 `PF_EXITING`，唤醒可中断睡眠中的目标。目标在从用户 Trap 返回前或从 `do_wait()` 唤醒后检查终止标志。时钟中断设置 `need_resched`，让不主动发起系统调用的忙等进程也能交出 CPU。
 
-**最终提示词** [填写实际使用的版本，并记录从初稿到定稿的调整。]
+**SPEC 与设计过程**。把“申请终止、成为僵尸、最终回收”对应到 kill、exit、wait 三个入口。进程关系和状态变更在关中断区内完成。
+
+<a id="myx-p3"></a>
+
+#### MYX-P3 · 退出、让出和终止
 
 ```text
 [PROMPT]
-[本人对任务的理解、初步方案以及请 AI 协助的问题。]
+实现 do_exit、do_yield、do_kill，把进程退出、主动让出 CPU 和请求终止接入现有调度与 Trap 返回路径。
 
 [RELY]
-[相关接口、源码位置、调用约定和数据结构。]
+参考 PROC_ZOMBIE、WT_CHILD、WT_INTERRUPTED、PF_EXITING、need_resched、
+内核页表切换、mm 引用计数、wakeup_proc、schedule 和 do_wait。
 
 [GUARANTEE]
-[需要保持的接口、状态约束和修改范围。]
+保护 idle 与 init，按引用计数释放用户地址空间。
+在关中断区更新进程状态、父子关系和可中断等待状态。
 
 [SPECIFICATION]
-[预期行为、失败路径和验收方法。]
+exit 保存退出码、唤醒父进程并交由 init 托管剩余子进程，然后切走。
+yield 请求重新调度。kill 设置终止标志并唤醒可中断等待的目标。
+通过 yield、spin、waitkill 和 init 的内存自检验证正常与终止路径。
 ```
-
-**实现或分析迭代** [按实际次数记录触发条件、问题、原因、修正和复测结果，写明验证范围。]
 
 ### 4.5 思考题与分支任务
 
@@ -397,147 +517,362 @@ proc_init() 创建 initproc 后，由调度器选择它运行。user_main() 在�
 
 真正执行程序前，`load_icode()` 解析程序头，将 `PT_LOAD` 段装入新的数据页并映射到用户虚拟地址。此次 `hello` 的 `PT_LOAD` 文件偏移为 `0x1020`，用户虚拟起点及入口均为 `0x800020`。文件偏移、内核嵌入位置和用户入口属于三个不同的地址空间或坐标。首次 `sret` 后 CPU 才从该入口执行。
 
-常见操作系统可按文件路径执行程序，并通过文件映射和缺页异常按需取入页面。课程选择固定内嵌 ELF、预先建立用户映射，目的是在无需文件系统和按需分页的条件下验证 ELF 装载、地址空间与特权切换。分析依据见 4.2.1 的完整 Prompt 及实际二进制信息。 [ELF 头和内核符号](evidence/2410673/hello-elf.log)
+常见操作系统可按文件路径执行程序，并通过文件映射和缺页异常按需取入页面。课程选择固定内嵌 ELF、预先建立用户映射，目的是在无需文件系统和按需分页的条件下验证 ELF 装载、地址空间与特权切换。分析依据见 4.2.1 的完整 Prompt 及实际二进制信息。 [ELF 头和内核符号](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/hello-elf.log)
 
 在常见系统中，`exec` 同样可以保留进程身份并替换地址空间。课程省掉的是路径解析、文件描述符相关输入、动态解释器和按需装页等环节。Lab5 中的程序选择在构建或启动路径上已确定，所以报告可以沿 `build-hello → _binary_obj___user_hello_out_start/_size → load_icode() → e_entry` 逐个追踪来源。这样也能解释构建时为什么能找到整个 ELF 的字节，而真正执行时只关心程序装载段和入口。
 
 #### 4.5.2 GDB 跟踪系统调用与返回
 
-**负责人** 2410933 马禹翔
+##### 马禹翔 · 观察 getpid
 
-[记录选择的用户程序、用户 ELF 符号加载、断点和步进过程。核对 `ecall` 前后的参数、陷入原因、`sstatus`、`sepc`、内核栈、`a0` 返回值与 `sret` 后的位置。若使用双 GDB，说明 ucore 与 QEMU 两侧观测点如何对应。]
+在独立验证副本选择 `yield` 用户程序。uCore 侧加载 `bin/kernel` 和 `obj/__user_yield.out`，在用户指令 `0x8000a0` 处对 `a0 == 18` 使用条件硬件断点，接着观察内核 `syscall`、`sret` 和用户返回位置。QEMU 侧用原生 GDB 启动调试版 QEMU，在 `riscv_cpu_do_interrupt` 和 `helper_sret` 观察同一路径。下表地址是本次验证副本的实际地址。
 
-**SPEC 与设计过程** [记录从手册和源码提取的输入输出、关键约束、边界及预期验证，说明写法和修改理由。]
+| 观察点 | 实测结果 |
+|---|---|
+| U 态执行 `ecall` 前 | PC `0x8000a0`，`a0 = 18`，本次快照中 `a1–a5` 均为 0，用户 `sp = 0x7fffff40`。 |
+| S 态进入内核 `syscall` | `scause = 0x8`，保存的 `sepc = 0x8000a4`，内核 `sp = 0xffffffffc04a1ec0`。 |
+| 执行 `sret` 前 | `a0 = 2`，`sepc = 0x8000a4`，`sstatus.SPP = 0`，栈指针已恢复为 `0x7fffff40`。QEMU 的 `helper_sret` 入口读取到当前特权级 `priv = 1`。 |
+| 返回用户代码 | PC 停在 `0x8000a4` 的 `sd a0,28(sp)`，`a0` 仍为 2，用户栈指针保持原值。 |
 
-**最终提示词** [填写实际使用的版本，并记录从初稿到定稿的调整。]
+QEMU 的 `target/riscv/insn_trans/trans_privileged.inc.c` 里，`trans_ecall` 生成异常处理代码，运行时进入 `riscv_cpu_do_interrupt`，按委托设置 S 态异常现场。`trans_sret` 生成调用 `helper_sret` 的 TCG 代码。运行时由 helper 根据 `mstatus` 恢复特权级和中断位，并按保存的 `sepc` 返回。Lab2 的双 GDB 地址翻译观察也运行在 TCG 执行路径上，主要观察访存触发的 TLB 查询与软件页表遍历。
+
+**实际调试问题**。课程评分的 GDB 首次因缺少 RV64 架构设置报 `Truncated register 37 in remote 'g' packet`，通过用户级 GDB 入口预设架构解决。第一次越过 `sret` 时，旧断点随后停在下一次 `putc` 的 `ecall`。将观察点改为保存的返回 PC 后，复测读到了正确的返回位置和 PID。
+
+<a id="myx-p4"></a>
+
+##### MYX-P4 · 双 GDB 跟踪 getpid
 
 ```text
 [PROMPT]
-[本人对任务的理解、初步方案以及请 AI 协助的问题。]
+用双 GDB 观察 yield 中的 getpid，记录 ecall 前、S 态入口、sret 前和用户态返回后的现场。
 
 [RELY]
-[相关接口、源码位置、调用约定和数据结构。]
+使用 obj/__user_yield.out、bin/kernel、GDB RV64 架构设置及 QEMU 4.1.1 调试符号。
+查看 trans_ecall、riscv_cpu_do_interrupt、trans_sret、helper_sret。
 
 [GUARANTEE]
-[需要保持的接口、状态约束和修改范围。]
+用当次反汇编和符号定位断点。只记录实测寄存器、指令和程序输出。
+独立副本中的临时 fork 依赖用于验证个人模块。
 
 [SPECIFICATION]
-[预期行为、失败路径和验收方法。]
+记录 a0–a5、异常号、sepc、栈指针和返回值。
+在 QEMU 中确认 U ECALL 异常号和 sret 执行前的特权级。
+在用户返回地址确认同一次 getpid 的结果仍为 PID 2。
 ```
 
-**实现或分析迭代** [按实际次数记录触发条件、问题、原因、修正和复测结果，写明验证范围。]
+**图 1　uCore 侧执行 `sret` 前**
 
-### 4.6 COW 扩展（小组确认后填写）
+![uCore 侧执行 sret 前](images/2410933/02-ucore-before-sret.png)
+
+保存的返回地址为 `0x8000a4`，`a0=2`，用户栈指针已经恢复。
+
+**图 2　uCore 侧返回用户态**
+
+![uCore 侧返回用户态](images/2410933/03-ucore-after-sret.png)
+
+返回后 PC 命中 `0x8000a4`，`a0` 仍为 2，与这次 `getpid` 的结果一致。
+
+**图 3　QEMU 侧处理用户 `ecall`**
+
+![QEMU 侧用户态 ecall 的异常处理](images/2410933/04-qemu-ecall.png)
+
+宿主调试器观察到异常处理调用栈及用户态 `ecall` 的异常号 8。
+
+##### 林子媛 · 观察 fork
+
+选择小组已有 [`exit` 用户程序](../code/user/exit.c)中的第一次用户 `fork`。客体侧 GDB 加载 `bin/kernel` 和 `obj/__user_exit.out` 两套符号，从实际 ELF 反汇编找到 `ecall` 和 `__trapret` 中的 `sret`；宿主侧 GDB 调试运行该镜像的 QEMU 进程。图 4 是双 GDB 脚本复跑的终端截图，核对同一次系统调用的进入和返回。图 10 记录父子现场。
+
+![图 4：客体 GDB 与 QEMU 侧 GDB 观察同一次 fork 的 ecall 与 sret](images/2410936/04-dual-gdb-ecall-sret.png)
+
+**图 4　同一次 `fork` 的两侧观测。** 下半部分的 QEMU 侧读数表明，`ecall` 触发 `scause=8`，模拟 CPU 从 `priv=0`（U 态）进入 `priv=1`（S 态），再由 `sret` 回到 `priv=0`。上半部分的客体 GDB 确认父进程实际在 `0x800108`（`ecall` 的下一条指令）恢复，`a0=3` 为子进程 PID，而进入时的 `a0=2` 是系统调用号。
+
+| 观察点          | 两侧读数及解释                                                                                                                                                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 用户发起 `ecall` | 在 `pc=0x800104`，客体 `a0=2` 是 `SYS_fork`，`sp=0x7fffff40`。本版以 `a1–a5` 传参，`fork()` 的用户参数为空。QEMU 同时读到 `priv=0`（U）。                                                                                                                               |
+| 进入内核         | QEMU 的 `riscv_cpu_do_interrupt` 将 `scause` 设为 8、`sepc` 设为 `0x800104`，转入 S 态的 `stvec=0xffffffffc0200e30`，`SPP=0` 表示陷入前是 U 态。[异常处理](../code/kern/trap/trap.c)把保存的 EPC 加 4，再分派系统调用。客体停在 `do_fork` 时已使用内核栈 `0xffffffffc04b0e80`，但保存的用户 SP 仍是 `0x7fffff40`。 |
+| `sret` 返回父进程 | [Trap 返回汇编](../code/kern/trap/trapentry.S)恢复现场。客体停在 `0xffffffffc0200efc: sret` 时 `a0=3`；QEMU 的 `helper_sret` 读到 `priv=1`、`SPP=0`、`sepc=0x800108`，设置 `priv=0`。客体随后真实命中 `0x800108: sd a0,28(sp)`，SP 不变，`a0` 仍等于子 PID 3。                                  |
+
+**TCG 翻译阶段和执行阶段。** 查阅本次 QEMU 4.1.1 源码，`trans_ecall` 生成异常并结束翻译块；实际异常委派发生在执行阶段的 `riscv_cpu_do_interrupt`。`trans_sret` 生成对 `helper_sret` 的调用，由 helper 根据保存的特权级和异常 PC 恢复执行。
+
+**一次实际的误判。** 最初对 `sret` 做一次 `stepi`，客体 GDB 下一停点落在了 `forkrets`，父进程还没回到U态。改在已保存的 `ecall+4` 设断点，又发现 U 态读内核变量 `current` 会使断点条件求值失败。最后在 S 态先记下子 PID 和父用户 SP；U 态只比较这两个已知值与现场寄存器，QEMU 侧另核对父页表的 `satp`。整个修正只动观察脚本，不动内核。
+
+<a id="lzy-p8"></a>
+
+##### LZY-P8 · 双 GDB 对齐同一次 fork
+
+```text
+[PROMPT]
+在不改内核的前提下，让客体 GDB 和调试 QEMU 本身的宿主 GDB 跟踪同一次父进程 fork。解释哪些是翻译阶段的源码、哪些是执行阶段真实读到的状态。
+
+[RELY]
+客体同时加载 bin/kernel 和用户 exit ELF。反汇编当前镜像定位 ecall、sret 和下一条用户指令；用带符号的 QEMU 及其对应版本源码检查 riscv_cpu_do_interrupt、helper_sret。
+
+[GUARANTEE]
+不套用手册的固定地址或 PID，不把脚本日志说成人工截图。不要在 U 态把当前不可读的内核变量用作断点条件；区分先返回的子与目标父进程。
+
+[SPECIFICATION]
+入口核对 a0 调用号、参数约定、用户 SP、异常原因、sepc、stvec、SPP 和 U→S。返回核对父页表、子 PID、恢复的用户 SP、a0 及 S→U，最后命中 ecall 后的实际用户指令。若单步停在别的现场，改用同一次调用的返回地址和已保存的寄存器条件重新验证。将两侧日志与 TCG 源码解释分列。
+```
+
+<a id="cow-design"></a>
+
+### 4.6 Challenge · 写时复制（COW）
 
 **负责人** 2410936 林子媛
 
-[若开展扩展，记录只读共享、写入时创建私有页、最后一个引用释放等状态转换及相关测试，填写实现位置和实际结果。]
+本扩展基于模块三和小组整合版。普通 `fork` 先建立共享映射，需要写入时再拆分。用户程序二进制的两次装载见 4.5.1。
 
-**SPEC 与设计过程** [记录从手册和源码提取的输入输出、关键约束、边界及预期验证，说明写法和修改理由。]
+#### 4.6.1 页的状态与不变量
 
-**最终提示词** [填写实际使用的版本，并记录从初稿到定稿的调整。]
+Sv39 叶 PTE 的软件保留位 `0x100` 用作 `PTE_COW`。`VM_WRITE` 表示 VMA 允许写，`PTE_W` 表示处理器现在允许直接写；`Page.ref` 统计叶映射；同一个 `CLONE_VM` 地址空间只有一份页表映射。
+
+| 状态               | 识别条件                             | 下一步                                                                     |
+| ---------------- | -------------------------------- | ----------------------------------------------------------------------- |
+| `W` 私有可写         | `VM_WRITE=1`，`W=1, COW=0`        | 普通 `fork` 提交后，两个映射指向原帧，转为 `C_shared`；私有写直接完成。                           |
+| `C_shared` 共享待拆分 | `VM_WRITE=1`，`W=0, COW=1, ref>1` | 写者先分配并复制整页，再把自己的映射改为新帧（`W`）；其余映射继续指向原帧。再 fork 只增映射引用。分配失败保持原 PTE、引用和内容。 |
+| `C_last` 最后一个持有者 | `VM_WRITE=1`，`W=0, COW=1, ref=1` | 其他映射已退出或拆分，当前写者在原帧清 COW、置 W，不分配新页；如果先 fork，则重新进入 `C_shared`。            |
+| `RO` 原本不可写       | `W=0, COW=0`                     | fork 可共享，继续保留读取/执行权限。                                                   |
+| `Ø` 无有效映射        | 无有效用户叶 PTE                       | fork 保留空洞，按既有异常策略处理。                                                    |
+
+退出/替换地址空间时，每撤掉一个叶映射就减一次引用；降到 0 才释放物理帧。`C_shared → C_last` 只取决于同一帧的引用计数。
+
+#### 4.6.2 fork 的准备与提交
+
+1. [do_fork / copy_mm](../code/kern/process/proc.c) 为新进程分配 PCB、内核栈、mm 和根页表。[dup_mmap](../code/kern/mm/vmm.c) 复制 VMA，并调用现有 `copy_range(..., 1)` 为未登记的子进程建立共享映射。`page_insert` 提升物理帧引用。此时**没有改写父 PTE，子进程不能运行**。
+2. 所有可能失败的准备和进程数复查完成后，`cow_commit_mmap` 扫描已映射的子页：正常可写或已经标为 COW 的页，父子同时清 `PTE_W`、置 `PTE_COW`。提交不分配页。父页表改完后执行 `sfence.vma`，淘汰旧的可写 TLB 项，然后登记 PID、父子关系并唤醒子进程。
+3. `do_fork` 在单 hart 下从共享映射准备到提交期间持源 mm 锁，取得锁后关本地中断；短期存在的未提交子页表不会被使用。若页表或 VMA 分配失败，或者提交前超过进程数限制，只释放未发布的子 mm、栈和 PCB；共享引用通过原清理路径减回。
+
+#### 4.6.3 用户写入和内核写回
+
+- **用户 store。** [trap 分派](../code/kern/trap/trap.c)只接手来自 U 态的 `CAUSE_STORE_PAGE_FAULT`，用 `tval` 找到当前 mm 中的目标。要求 VMA 允许写（含栈底保护检查）且 PTE 是有效的用户可读叶项、`W=0, COW=1`。`ref>1` 时先分配新帧、复制 4 KiB，再由 `page_insert` 安装新映射和更新引用；`ref=1` 时只改本 PTE。刷新对应 TLB 项；如果复制的是可执行页，另做 `fence.i`。成功返回原 `epc` 重试同一条 store；失败沿原异常处理。
+- **内核 copyout。** `waitpid` 的退出码写回不经过用户态 store。`do_wait` 预检允许真正可写的用户页和合法 COW 页，不在等待之前拆分。`copy_to_user` 非睡眠地复核整个范围，逐页拆分后才 `memcpy`。跨页时后续拆分失败会拒绝本次 copyout；先前页可能已经私有化，但内容不变。`do_wait` 保持原错误接口，写回不成功就不收走该子进程的退出状态。
+
+保护页和原本只读的 VMA 继续按原权限执行。对合法 COW 页，用户写缺页和内核写回都先检查权限，再依据引用数决定复制或恢复写权限。报告以这些权限约束和专项测试说明防护。
+
+#### 4.6.4 专项测试
+
+以下为林子媛在 Ubuntu ARM64 容器、QEMU `virt` 和 RV64 Sv39 环境中的专项验收记录。
+
+| 层次                        | 结果                                                                                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VM 结构与 OOM                | `cow_vm pass.`。三个独立页表映射同一帧，`ref=3, W=0, COW=1`；原只读页未标记，空洞仍为空。首次共享准备的 PMM 增量只有三张下级页表，没有数据页副本。准备中 OOM 后父 PTE/引用不变，`do_fork` 不发布子进程；写时 OOM 后重试只消耗一页；零空闲页时最后持有者在原帧恢复 W。 |
+| 跨页内核写回                    | `copy_to_user` 触及两个 COW 页后，其他持有者仍读到原内容。只保留一个空闲页时，第二页拆分失败，本次四字节写回一个字节也没有落下。测试结束 PMM 计数恢复。                                                                            |
+| 真实用户程序                    | `cowtest pass.`：父子分别改写数据和栈，嵌套 fork 保留原快照，真只读写入与只读的 `waitpid` 目标被拒绝，合法 COW 退出码目标可写。最终 `init check memory pass.`。                                                     |
+| 原 `exit`                  | 默认构建、`exit pass.` 和 `init check memory pass.` 均通过。                                                                                                                  |
+| 双 GDB 回归                  | 原 4.5.2 脚本在 COW 镜像上也跟通了同一次父进程 `fork`：`U → S → U`，回到 `0x800108` 并取得 `a0=3`。内核 `sret` 地址因重新链接而改变，仍由脚本从本次 ELF 定位；没有用旧图替代复测。                                            |
+| 原 `forktest` / `forktree` | 分别观察到 32 个子编号（且 `forktest pass.`）和 31 个树路径，但两项在 `init_main` 的原内存收尾断言失败。该轮未运行课程总评分。后续修复后的结果见 5.4。                                                                        |
+
+[COW 专项测试与运行方式](../tests/cow/README.md)
+
+#### COW 提示词
+
+<a id="lzy-p9"></a>
+
+##### LZY-P9 · COW 实现、状态与验证
 
 ```text
 [PROMPT]
-[本人对任务的理解、初步方案以及请 AI 协助的问题。]
+在 Lab5 2410936 已完成的模块三上实现 COW；给出运行内核的专项用例与状态转换报告。先审查 fork、写缺页、内核写回和退出四条路径，兼顾分配失败。
 
 [RELY]
-[相关接口、源码位置、调用约定和数据结构。]
+本版为单 hart Sv39，用户页由已有 VMA 和页表描述。使用 PTE 软件保留位、现有页引用与 page_insert、copy_range、release_exec_mm、sfence.vma。用户 store 由 trap 分派，waitpid 写回走 copy_to_user。
 
 [GUARANTEE]
-[需要保持的接口、状态约束和修改范围。]
+保留队友署名和现有接口语义，只为 COW 做必要的入口接线。不得让已登记的父子同时持有同一私有帧的可写映射，不放宽真正只读页，也不把测试钩子混进正式代码。不复现 Linux 漏洞；以权限不变量和回归说明防护。
 
 [SPECIFICATION]
-[预期行为、失败路径和验收方法。]
+fork 先在未发布子 mm 中共享物理帧，再在所有可能失败的准备完成后，将原可写页和已是 COW 的页标成只读 COW，刷新父 TLB 后登记。原 RO 和空洞不升级。合法写缺页及内核代写按引用计数拆页或原帧恢复；失败保持原内容。分别验证共享 PPN、W/COW、引用数、父子读写、嵌套 fork、真只读、跨页写回、耗尽物理页和收尾回收。报告列状态、触发事件与下一状态，实际结果单列。
 ```
 
-**实现或分析迭代** [按实际次数记录触发条件、问题、原因、修正和复测结果，写明验证范围。]
-
-## 五、验证与报告提交
+## 五、测试与验证
 
 ### 5.1 系统调用与进程控制验证
 
 **负责人** 2410933 马禹翔
 
-[记录 GDB 跟踪和 `exit`、`yield`、`spin`、`waitkill` 的实际命令、预期、输出与依据。检查非法调用号或参数是否被内核正确处理。]
+个人实现阶段曾在虚拟机独立副本中加入临时 fork 依赖。下面的功能在三人正式合并后已重新验证，虚拟机日志集中在 `~/OSLab62-lab5/validation/`。
 
-[截图放到 `images/2410933/`，配说明和判定结果。]
+| 项目 | 观察与判定 |
+|---|---|
+| `exit` | 使用 `make qemu`，观察到子进程输出、`waitpid 3 ok.`、`exit pass.` 和 `init check memory pass.`。 |
+| `yield` | 课程检查确认进程 2 在五次让出后都恢复执行，并输出 `yield pass.`。 |
+| `spin` | 课程检查确认忙等子进程能够被终止，父进程的 `kill` 和 `wait` 均返回 0，内存自检通过。 |
+| 非法调用号和用户指针 | 注入的 `Test Syscall` 断言确认空调用号返回 `-E_INVAL`。`badarg` 先尝试非法 PID 和非法退出码地址，之后仍成功取得同一子进程的退出码。 |
+| `waitkill` | 使用 `make build-waitkill` 和 `make qemu`，观察到等待子进程的父进程被终止，随后输出 `kill child1 ok.`、`all user-mode processes have quit.` 及内存自检通过。 |
+| GDB | 合并修复版复测 `ecall` 到 `sret`，用户态恢复到 `0x8000a4`，`a0 = 2`。记录见 `gdb-host.log` 和 `gdb-guest.log`。 |
+
+**图 5　正式合并版运行 exit 与 waitpid**
+
+![QEMU 中的 exit 与 waitpid 验证](images/2410933/01-qemu-exit.png)
+
+父进程等待 PID 3，随后输出 `waitpid 3 ok.`、`exit pass.` 和内存自检通过。
 
 ### 5.2 首次用户程序与装载验证
 
 **负责人** 2410673 韩羽宸
 
-在 WSL 中从仓库根目录执行 `bash report/evidence/2410673/verify.sh`。脚本按个人提交 `2244b4a` 复现。正式源码用于编译检查，隔离副本保留真实 ELF 装载、调度、Trap 返回和用户 ELF，提供所需的测试级创建、等待、退出及少量用户 Trap 接口。
+个人阶段以 `2244b4a` 为验证基线。归档提交中保存了按该基线构建的脚本和截图复现步骤。 [复现脚本](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/verify.sh)正式源码用于编译检查，隔离副本保留真实 ELF 装载、调度、Trap 返回和用户 ELF，提供所需的测试级创建、等待、退出及少量用户 Trap 接口。
 
 | 验证 | 实测结果 |
 |---|---|
-| 个人代码版本的正式编译 | `proc.o` 已生成。内核链接缺 `do_fork()`、`do_wait()`、`do_exit()`。 [正式构建日志](evidence/2410673/formal-build.log) |
-| 默认程序和回滚 | PID 2 启动默认 `exit` 并到达首次用户 fork。截断和段越界被拒绝，分配失败后页数、`satp` 和原现场保持。另验证了从旧用户映射读取参数及切换后回收旧页表。 [默认运行日志](evidence/2410673/default-run.log) |
-| `hello` | 输出 `I am process 2.` 和 `hello pass.`。探针核对代码页有 U/X、栈页有 U/W 且无 X、栈底保护页无映射。回收后空闲页数返回基线。 [hello 日志](evidence/2410673/hello-run.log) |
-| `testbss` | RW 段 `FileSiz=0`、`MemSiz=0x400000`，程序实际经过全数组清零、写入和回读检查。之后故意向 `0xc02000` 写入，出现预期的未映射写异常。该异常由隔离探针收尾。 [testbss 日志](evidence/2410673/testbss-run.log) |
-| 首次 `sret` | 返回前 `sepc=0x800020`、`sp=0x80000000`、SPP=0，`sscratch=0xffffffffc04b2000` 对应当前内核栈顶。返回后命中 ELF 的 `_start`，PC 与 SP 均匹配预期。U 态结论依据 SPP、实际入口和随后用户 Trap 共同判断。 [GDB 运行记录](evidence/2410673/gdb-first-user.log) |
+| 个人代码版本的正式编译 | `proc.o` 已生成。内核链接缺 `do_fork()`、`do_wait()`、`do_exit()`。 [正式构建日志](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/formal-build.log) |
+| 默认程序和回滚 | PID 2 启动默认 `exit` 并到达首次用户 fork。截断和段越界被拒绝，分配失败后页数、`satp` 和原现场保持。另验证了从旧用户映射读取参数及切换后回收旧页表。 [默认运行日志](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/default-run.log) |
+| `hello` | 输出 `I am process 2.` 和 `hello pass.`。探针核对代码页有 U/X、栈页有 U/W 且无 X、栈底保护页无映射。回收后空闲页数返回基线。 [hello 日志](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/hello-run.log) |
+| `testbss` | RW 段 `FileSiz=0`、`MemSiz=0x400000`，程序实际经过全数组清零、写入和回读检查。之后故意向 `0xc02000` 写入，出现预期的未映射写异常。该异常由隔离探针收尾。 [testbss 日志](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/testbss-run.log) |
+| 首次 `sret` | 返回前 `sepc=0x800020`、`sp=0x80000000`、SPP=0，`sscratch=0xffffffffc04b2000` 对应当前内核栈顶。返回后命中 ELF 的 `_start`，PC 与 SP 均匹配预期。U 态结论依据 SPP、实际入口和随后用户 Trap 共同判断。 [GDB 运行记录](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/gdb-first-user.log) |
 
 **怎样判读关键输出。** `kernel_execve` 的程序名说明选中了目标镜像。随后用户程序输出了 `hello pass.`，说明 CPU 已经在正确的用户地址空间里执行过用户代码。 `init check memory pass.` 则说明在当前隔离运行中，等待与回收完成后，空闲页数回到了启动用户线程前的基线。模板中的 `kallocated()` 当前返回常量，实测回收结论主要依靠空闲页数、进程链表检查和测试断言，不能据此衡量 SLOB 的逐对象占用。
 
 GDB 在 `sret` 前观察到的 `satp=0x80000000000804b2` 对应 Sv39，根页表物理地址为 `0x804b2000`。 `sscratch` 对应的是当前内核栈顶，而 SP 已恢复为用户栈顶。用户 `_start` 的硬件断点核对了实际落点。日志中较晚的 `First real U trap` 又看到进程在本人的内核栈上保存了用户 SP，两处观测分别覆盖首次返回和随后再次陷入。
 
-**图 1　QEMU 中首个用户进程装载与运行**
+**图 6　QEMU 中首个用户进程装载与运行**
 
 ![QEMU 串口显示 PID 2 运行 hello 并通过隔离回收检查](images/2410673/01_QEMU首次用户程序.png)
 
-图 1 为本人现场运行的隔离副本。PID 2 选择并装载 `hello`，首次从 U 态陷入时记录 `pc=0x8000a2`、`sp=0x7ffffe60`。随后程序输出 `I am process 2.` 和 `hello pass.`，等待及回收走到 `init check memory pass.`。末尾 `Terminated` 来自外层定时停止已空闲的 QEMU。本图的回收结论对应隔离副本中的等待、退出接口。
+图 6 为本人现场运行的隔离副本。PID 2 选择并装载 `hello`，首次从 U 态陷入时记录 `pc=0x8000a2`、`sp=0x7ffffe60`。随后程序输出 `I am process 2.` 和 `hello pass.`，等待及回收走到 `init check memory pass.`。末尾 `Terminated` 来自外层定时停止已空闲的 QEMU。本图的回收结论对应隔离副本中的等待、退出接口。
 
-**图 2　GDB 核对首次 `sret` 与用户入口**
+**图 7　GDB 核对首次 `sret` 与用户入口**
 
 ![GDB 显示 sret 前的 sepc、用户栈和随后命中的 _start](images/2410673/02_GDB核对首次sret.png)
 
-图 2 为本人使用隔离版 `hello` 采集的 GDB 现场。第一个观察点停在 `__trapret` 的 `sret`，`sepc=0x800020`、`sp=0x80000000`，`sstatus.SPP=0`，`sscratch=0xffffffffc04b2000` 对应当前内核栈顶。继续执行后，第二个硬件断点命中用户 `_start`，`pc=0x800020` 且 `sp=0x80000000`。这与 ELF 的入口地址和 Trap frame 里设置的用户栈一致。随后实际执行用户程序的证据见图 1。
+图 7 为本人使用隔离版 `hello` 采集的 GDB 现场。第一个观察点停在 `__trapret` 的 `sret`，`sepc=0x800020`、`sp=0x80000000`，`sstatus.SPP=0`，`sscratch=0xffffffffc04b2000` 对应当前内核栈顶。继续执行后，第二个硬件断点命中用户 `_start`，`pc=0x800020` 且 `sp=0x80000000`。这与 ELF 的入口地址和 Trap frame 里设置的用户栈一致。随后实际执行用户程序的证据见图 6。
 
-**图 3　`testbss` 跨页清零与预期写异常**
+**图 8　`testbss` 跨页清零与预期写异常**
 
 ![QEMU 串口显示 testbss 完成 BSS 检查并触发预期的未映射写异常](images/2410673/03_testbss清零与预期写异常.png)
 
-图 3 为本人现场采集的 `testbss` 串口输出。程序先检查 4 MiB BSS 的初值，随后逐元素写入并回读。输出 `testbss may pass.` 后，程序才故意向未映射地址 `0xc02000` 写入。隔离探针记录到预期异常并结束子进程，父进程完成等待和回收后输出 `init check memory pass.`。测试最后的 `Terminated` 来自外层定时停止 QEMU。
+图 8 为本人现场采集的 `testbss` 串口输出。程序先检查 4 MiB BSS 的初值，随后逐元素写入并回读。输出 `testbss may pass.` 后，程序才故意向未映射地址 `0xc02000` 写入。隔离探针记录到预期异常并结束子进程，父进程完成等待和回收后输出 `init check memory pass.`。测试最后的 `Terminated` 来自外层定时停止 QEMU。
 
-**全组联调截图。** 三张个人现场图已归档。三人合并后的正式 `make qemu` 和原版 `make grade` 待代码齐备后再截，纳入 5.4。 [现场复现与截图指引](evidence/2410673/现场复现与截图.md)
+合并版的正式启动、整体评分及后续复测见 5.4。 [个人现场复现指引](https://github.com/ACobayashi/OSLab62/blob/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673/%E7%8E%B0%E5%9C%BA%E5%A4%8D%E7%8E%B0%E4%B8%8E%E6%88%AA%E5%9B%BE.md)
 
 ### 5.3 用户进程复制验证
 
 **负责人** 2410936 林子媛
 
-[用 `forktest`、`forktree` 或实际专项用例核对父子返回值、进程树、独立写入、页面权限和分配失败回滚。]
+#### 1. 整合后完成一次创建、等待和退出
 
-[截图放到 `images/2410936/`，配说明和判定结果。]
+![图 9：整合版构建和 exit 用户程序的实际输出](images/2410936/01-exit-integration.png)
+
+**图 9　整合版运行原版 `exit`。** `BUILD_EXIT=0` 后，PID 2 创建 PID 3；`waitpid 3 ok.`、`exit pass.` 和 `init check memory pass.` 依次出现。最后的 SIGTERM 是观察脚本在成功后停止自己的 QEMU。图 9 证明整条路径可运行。
+
+#### 2. 父子实际返回值
+
+![图 10：真实用户 fork 的 GDB 调用栈和两个 trapframe](images/2410936/02-gdb-fork-return.png)
+
+**图 10　系统调用写回后的父、子现场。** 跳过启动时创建内核线程的 `do_fork`；等 `syscall()` 将返回值写回后，读父子两个现场。父 PID 2 的 `a0=3`，子 PID 3 的 `a0=0`；两者用户 SP 都是 `0x7fffff40`，EPC 都是 `0x800108`。父子 mm 不同，页表根分别为 `0x804b1000` 和 `0x804be000`。这说明恢复位置相同、页表根不同。父子的写入隔离由下一项实际读写验证。
+
+#### 3. 子进程写入后，父进程读到内容
+
+![图 11：子进程写入全局变量和栈变量，父进程等待后读回原值](images/2410936/03-fork-write-isolation.png)
+
+**图 11　数据与栈的写隔离。** 专项用户程序只放入独立测试副本。父进程先写全局变量 `0x1234`、栈变量 `0x5678`。子进程先读到这两个初值，再在相同的虚拟地址（`0x801000`、`0x7fffffb8`）写入并读回 `0xabcd`、`0xef01`。父进程是在 `waitpid(3)=0, child_status=0` **之后**才读到原值，排除了“父进程只是先读了一步”的解释。
+
+#### 验证与回归提示词
+
+<a id="lzy-p5"></a>
+
+##### LZY-P5 · 分层验证进程复制
+
+```text
+[PROMPT]
+为四函数设计最少但能区分错误原因的用例。把函数断言、真实用户写入、内核收尾和仓库评分分开，不用同一行 pass 代替四层验证。
+
+[RELY]
+早期独立副本可做分配/插入失败注入。整合版另建干净副本，使用真实 syscall、exit、wait；写隔离只额外加入一个用户程序。已有容器和原 forktest、forktree 可复用。
+
+[GUARANTEE]
+不把测试钩子或参考依赖放进正式 code；不改变原测试和断言。注明基线及依赖；恒为 0 的 kallocated() 不能单独作为无泄漏证据。
+
+[SPECIFICATION]
+函数层覆盖三种 mm 路径、VMA 标志、跨页表边界的空洞、显式共享、父子链与失败回滚。用户层：父先赋值，子读初值、写入并读回，父必须在 waitpid 确认子正常退出后再读。按“同一虚拟地址、不同时间与进程”设计输出；只读页和故障注入另列，不以数据/栈写隔离代证。
+```
+
+<a id="lzy-p6"></a>
+
+##### LZY-P6 · 定位返回值与回收断言
+
+```text
+[PROMPT]
+先判断异常属于实现、夹具、断点时机还是运行环境，再决定是否改代码。为每一张报告图写出“它能证明什么、不能证明什么”。
+
+[RELY]
+syscall 在被调函数返回后才把结果写入父 tf->gpr.a0；子 tf 由 copy_thread 准备。PMM 统计空闲物理页，SLOB 另有自己的空闲块，两层计数含义不同。
+
+[GUARANTEE]
+不把系统调用号当父返回值，不把不同页表根当作写隔离实证；不凭 QEMU 退出码、单条 PASS 或一条 panic 推定根因。只观察测试自己启动的实例。
+
+[SPECIFICATION]
+过滤启动时的内核线程，在真实 do_fork 停住，等 syscall 写回，再对照父子 PID、a0、SP、EPC、mm 和 pgdir。有回收断言时，比较创建前和最终收尾处的 PMM 页集合、进程数与 SLOB 空闲区间，逐页判断差额归属。关键核对项能同图展示时只留一张。
+```
+
+<a id="lzy-p7"></a>
+
+##### LZY-P7 · 全组整合后的回归
+
+```text
+[PROMPT]
+拉齐整合基线并保留本地修改后，用真实队友代码重新验证。早期“缺依赖”或“夹具通过”的结论不得直接沿用。
+
+[RELY]
+核对分支、提交、三个正式源文件和四处学号；用新的构建目录，保留原 Makefile、断言及评分脚本。使用已有 RV64 编译器和 QEMU。
+
+[GUARANTEE]
+不污染旧 /lab、旧快照或已有 GDB 会话。不为提高成绩改预期、跳过收尾断言或补写队友模块；只结束本次运行启动的进程。
+
+[SPECIFICATION]
+记录构建、默认 exit、写隔离、原 forktest/forktree、内核回收检查与原评分。每项分别记录程序输出、最终状态、使用的依赖；超时写明外层限制和最后到达的用例，无总分不推算分数。保留可复核的串口/GDB 原始日志。
+```
+
+将断点定位到 `syscall()` 写回父现场之后，再比较父子返回值。写隔离测试使用 `waitpid` 固定父进程回读的时序。双 GDB 另外观察 QEMU 的实际特权级。
+
+<a id="final-validation"></a>
 
 ### 5.4 整体运行与最终评分
 
 **负责人** 2410933 马禹翔
 
-[从合并后的 `code/` 运行 `make qemu` 和 `make grade`，记录源码版本、环境、评分项、总分和截图。若有失败，记录归因与复测。]
+马禹翔在合并修复版 `38646fc` 上运行 `make qemu`，观察到 `exit pass.` 和 `init check memory pass.`。在两个干净目录分别运行 `make grade`，课程评分的 13 个用例两次均得 **130/130 分**。COW 专项复测中，`forktest` 验证了 32 个子进程，`forktree` 验证了 31 条路径，两项均通过内存自检。虚拟机日志为 `~/OSLab62-lab5/validation/grade1.log`、`grade2.log` 和 `cow.log`。
 
-[截图放到 `images/2410933/`，配说明和判定结果。]
+合并版早期复测为 **116/130 分**。评分脚本先误执行了一次普通编译，复用的 `trap.o` 缺少 `DEBUG_GRADE` 结束分支，修复后脚本只打印 make 命令名。评分失败项为 `divzero` 和 `forktest`。GCC 15.3 下 C 整数除零未产生预期指令，将用例改为执行 RISC-V `divw` 后返回 −1。压力测试回收完所有子进程后，空闲物理页差额与 SLOB 新增的缓存页数相符。SLOB 现在在整页空闲时归还物理页，原资源回收断言及评分规则照常执行。
 
-### 5.5 报告整理与提交核对
+**图 12　Lab5 最终评分**
+
+![Lab5 最终评分 130 分](images/2410933/05-final-score.png)
+
+马禹翔提交的课程评分截图显示 `Total Score: 130/130`。报告保存了整合修复后两个干净目录的复测结论。
+
+### 5.5 报告整理与提交检查
 
 **负责人** 2410673 韩羽宸
 
-- 本人七个函数和静态辅助函数均在 `proc.c`。模板的本人完成标记为 `2410673`，队友待做标记保留。 [验证版本 SHA-256](evidence/2410673/proc.sha256)
-- 本人代码已提交到 `lab5` 分支，提交为 `2244b4a`「完成韩羽宸负责的Lab5用户进程启动与装载」。本人正文、完整 Prompt 和三张截图已按编号合入小组 `report.md`。 [个人代码提交](https://github.com/ACobayashi/OSLab62/commit/2244b4a3e96ebc902c12d26101185c9e24d11ca2)
-- 组内联调需接入实际 `do_fork()`、`do_wait()`、`do_exit()` 和用户系统调用分发，复核完整的退出回收及课程 `make grade`。队友正文和全组评分以最终实测补齐。
+| 材料 | 记录 |
+|---|---|
+| 个人阶段 | 韩羽宸的代码基线为 `2244b4a`，原始个人报告和验证材料见提交 `082ecc8`。个人验证依赖和实际范围见 5.2 |
+| 模块整合与 Challenge | `0ac2081` 提交系统调用、进程控制及等待回收。 `0135bfc` 合入进程复制和 COW 扩展。COW 状态及专项结果见 4.6 |
+| 最终验收 | `38646fc` 合入评分运行、`divzero`、SLOB 整页回收修复及整体测试记录。13 项课程用例和两项 COW 压力复测结论见 5.4 |
+| 提交材料 | 报告正文和每位成员的完整 Prompt 放在本文件对应章节，提示词另有统一索引，截图按学号归档 |
 
-## 六、总结
+[韩羽宸代码](https://github.com/ACobayashi/OSLab62/commit/2244b4a3e96ebc902c12d26101185c9e24d11ca2) · [个人验证归档](https://github.com/ACobayashi/OSLab62/tree/082ecc8d2af130a4db679f025f40ce4d319ecbef/report/evidence/2410673) · [验收修复](https://github.com/ACobayashi/OSLab62/commit/38646fc460be2bc4e3492886bf0e7e6f7a3fe350) · [提示词索引](prompt.md)
 
-### 2410673 韩羽宸
+## 六、实验总结与收获
 
-用户进程启动要同时建立地址空间和 CPU 现场。地址空间决定取指、读写能访问哪些页，以及访问权限。Trap frame 决定 CPU 下一次从哪个地址、以什么栈和特权级继续执行。把 ELF 字节复制到物理内存只是装载过程的一部分。只有切换页表并执行 `sret`，CPU 才能以 U 态读到对应入口的指令。
+### 6.1 实验知识与操作系统原理的联系
 
-这一过程和普通操作系统同样涉及可执行格式、虚拟内存和特权级切换。本实验采用预先复制和固定嵌入，把文件系统、动态链接、文件映射及按需缺页留在其他主题。初始用户栈只准备指定的可用页，进一步的栈增长机制也超出本轮实现范围。
+| 知识点 | 实验中的观察 |
+|---|---|
+| ELF、地址空间与首次运行 | `PT_LOAD` 描述程序段，页表控制地址与权限，Trap frame 保存首次执行位置和用户栈。测到的 `sepc`、`sp` 与用户下一条指令共同验证了启动现场 |
+| 系统调用与进程生命周期 | ABI 决定参数及返回值的位置。进程释放用户地址空间并留下退出码后进入僵尸态，由父进程完成最终回收 |
+| `fork` 的两个返回值与写隔离 | 父子可以有相同的 EPC 和用户 SP。实际 GDB 显示父 `a0=3`、子 `a0=0`。让父进程在 `waitpid` 之后读回原值，可以验证真实的写隔离 |
+| COW 与分配器回收 | 私有帧可延迟复制，叶映射引用计数决定共享帧寿命。SLOB 的对象回收与 PMM 的物理页回收分别观察，最终复测两项压力用例均通过原内存自检 |
 
-本次 AI 协作中，最有效的是把抽象要求写成可观察的值。首次用户执行可以检查 `sepc`、用户 `sp`、SPP、`sscratch` 和程序输出。回滚可以比较错误码、页数、活动页表与原现场。GDB 单步不按预期停住时，仍可换成两个可复核的断点，从相同状态交叉验证。
-### 2410933 马禹翔
+### 6.2 重要但本实验未覆盖的操作系统知识
 
-[围绕本人模块列出实验知识和对应 OS 原理知识，分别说明含义、联系和差异。列出重要但本实验未覆盖的 OS 知识，补充本人真实的 AI 协作经验。]
+文件系统路径装载、动态链接、按需分页、换页、完整信号处理和多核并发回收仍属于后续主题。本实验的用户程序随内核镜像装入，调度与 COW 验证运行于单 hart，页表刷新针对本地翻译缓存。
 
-### 2410936 林子媛
+### 6.3 AI 协作开发的经验
 
-[围绕本人模块列出实验知识和对应 OS 原理知识，分别说明含义、联系和差异。列出重要但本实验未覆盖的 OS 知识，补充本人真实的 AI 协作经验。]
+**韩羽宸。** 将首次执行写成 `sepc`、`sp`、SPP、`sscratch` 和程序输出等观察条件。单步未可靠停住时，用 `sret` 和 `_start` 处的硬件断点复核。回滚同时看错误码、页数、活动页表和原现场。
+
+**马禹翔。** 按调用约定、进程状态和最小验收分别制定规格。双 GDB 的断点以当次用户 ELF 和返回 PC 为依据。验收记录保留了复用错误构建、整数除零用例及 SLOB 页回收的修复过程。
+
+**林子媛。** 将父返回值的观察点移动到系统调用实际写回之后，用 `waitpid` 固定父子实际读写的顺序。回收问题同时核对 PMM 及 SLOB，COW 则逐项核对页表权限、引用数和写入后的内容。
