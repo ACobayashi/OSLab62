@@ -73,7 +73,7 @@ struct bigblock
 };
 typedef struct bigblock bigblock_t;
 
-static slob_t arena = {.next = &arena, .units = 1};
+static slob_t arena = {.next = &arena};
 static slob_t *slobfree = &arena;
 static bigblock_t *bigblocks;
 
@@ -96,7 +96,7 @@ static void slob_free(void *b, int size);
 
 static void *slob_alloc(size_t size, gfp_t gfp, int align)
 {
-	assert((size + SLOB_UNIT) < PAGE_SIZE);
+	assert(size > 0 && size <= PAGE_SIZE);
 
 	slob_t *prev, *cur, *aligned = 0;
 	int delta = 0, units = SLOB_UNITS(size);
@@ -141,9 +141,6 @@ static void *slob_alloc(size_t size, gfp_t gfp, int align)
 		{
 			spin_unlock_irqrestore(&slob_lock, flags);
 
-			if (size == PAGE_SIZE) /* trying to shrink arena? */
-				return 0;
-
 			cur = (slob_t *)__slob_get_free_page(gfp);
 			if (!cur)
 				return 0;
@@ -157,7 +154,7 @@ static void *slob_alloc(size_t size, gfp_t gfp, int align)
 
 static void slob_free(void *block, int size)
 {
-	slob_t *cur, *b = (slob_t *)block;
+	slob_t *b = block;
 	unsigned long flags;
 
 	if (!block)
@@ -166,31 +163,43 @@ static void slob_free(void *block, int size)
 	if (size)
 		b->units = SLOB_UNITS(size);
 
-	/* Find reinsertion point */
+	uintptr_t page = ROUNDDOWN((uintptr_t)b, PAGE_SIZE);
 	spin_lock_irqsave(&slob_lock, flags);
-	for (cur = slobfree; !(b > cur && b < cur->next); cur = cur->next)
-		if (cur >= cur->next && (b > cur || b < cur->next))
-			break;
 
-	if (b + b->units == cur->next)
+	slob_t **link = &arena.next, **previous = NULL;
+	while (*link != &arena && (uintptr_t)*link < (uintptr_t)b)
 	{
-		b->units += cur->next->units;
-		b->next = cur->next->next;
+		previous = link;
+		link = &(*link)->next;
 	}
-	else
-		b->next = cur->next;
 
-	if (cur + cur->units == b)
+	// Keep free blocks within a single page so a whole page can be returned.
+	b->next = *link;
+	if (b->next != &arena && b + b->units == b->next &&
+	    ROUNDDOWN((uintptr_t)b->next, PAGE_SIZE) == page)
 	{
-		cur->units += b->units;
-		cur->next = b->next;
+		b->units += b->next->units;
+		b->next = b->next->next;
 	}
-	else
-		cur->next = b;
+	if (previous != NULL)
+	{
+		slob_t *prev = *previous;
+		if (prev + prev->units == b && ROUNDDOWN((uintptr_t)prev, PAGE_SIZE) == page)
+		{
+			prev->units += b->units;
+			prev->next = b->next;
+			b = prev;
+			link = previous;
+		}
+	}
 
-	slobfree = cur;
-
+	// A fresh page must stay in the free list until slob_alloc can use it.
+	bool release = size != PAGE_SIZE && b->units == SLOB_UNITS(PAGE_SIZE);
+	*link = release ? b->next : b;
+	slobfree = &arena;
 	spin_unlock_irqrestore(&slob_lock, flags);
+	if (release)
+		__slob_free_pages(page, 0);
 }
 
 void slob_init(void)

@@ -1,11 +1,12 @@
 #include <stdio.h>
 #include <ulib.h>
 
-int zero;
-
 int
 main(void) {
-    cprintf("value is %d.\n", 1 / zero);
-    panic("FAIL: T.T\n");
+    int result;
+    // Exercise the RISC-V instruction without undefined C division.
+    asm volatile ("divw %0, %1, zero" : "=r"(result) : "r"(1));
+    cprintf("value is %d.\n", result);
+    assert(result == -1);
+    return 0;
 }
-
