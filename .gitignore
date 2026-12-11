@@ -1,31 +1,12 @@
 .DS_Store
-
-# Local backup of the originally received partial folder
-/imports/
-
-# Local RISC-V command shims (the real tools are installed by Homebrew)
-/tools/
-
-# uCore build output
 /code/bin/
 /code/obj/
-/imports/**/bin/
-/imports/**/obj/
 **/.qemu.out
 **/.gdb.in
+**/__pycache__/
 **/*.tar.gz
-
-# Local verification artifacts and draft fixtures for 2410936
-/report/evidence/2410936/
-/tests/2410936/
-
-# Editor files
 .vscode/
 .idea/
 *.swp
-
-# Secrets
 .env
 .env.*
-*.key
-*.pem

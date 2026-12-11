@@ -68,6 +68,7 @@ _save_context:
     .macro RESTORE_ALL
 
     LOCAL _set_scratch
+    #lab5:填写你在lab5中实现的代码
     #lab3：填写你在lab3中实现的代码，并进行修改补充
     LOAD s0, 32*REGBYTES(sp)
     LOAD s1, 33*REGBYTES(sp)

@@ -13,9 +13,9 @@
 #include <syscall.h>
 #include <error.h>
 #include <sched.h>
-#include <proc.h>
 #include <sync.h>
 #include <sbi.h>
+#include <proc.h>
 
 #define TICK_NUM 100
 
@@ -50,7 +50,6 @@ bool trap_in_kernel(struct trapframe *tf)
 void print_trapframe(struct trapframe *tf)
 {
     cprintf("trapframe at %p\n", tf);
-    // cprintf("trapframe at 0x%x\n", tf);
     print_regs(&tf->gpr);
     cprintf("  status   0x%08x\n", tf->status);
     cprintf("  epc      0x%08x\n", tf->epc);
@@ -96,6 +95,7 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
+//lab6 function1-2 YOUR CODE update interrupt_handler
 //lab3 请补充你在lab3中的代码
 void interrupt_handler(struct trapframe *tf) {
     uintptr_t cause = tf->cause &
@@ -159,6 +159,10 @@ void interrupt_handler(struct trapframe *tf) {
     }
 }
 
+void kernel_execve_ret(struct trapframe *tf, uintptr_t kstacktop);
+
+
+//lab5 请补充你在lab5中的代码
 //lab5 function1 2410933 update exception_handler
 void exception_handler(struct trapframe *tf) {
     if (!trap_in_kernel(tf)) {

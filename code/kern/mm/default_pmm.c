@@ -4,6 +4,7 @@
 #include <default_pmm.h>
 
 //lab2 请补充你在lab2中的代码
+
 free_area_t free_area;
 
 #define free_list (free_area.free_list)
@@ -195,7 +196,7 @@ basic_check(void)
     free_page(p2);
 }
 
-// below code is used to check the first fit allocation algorithm (your EXERCISE 1)
+// LAB2: below code is used to check the first fit allocation algorithm (your EXERCISE 1)
 // NOTICE: You SHOULD NOT CHANGE basic_check, default_check functions!
 static void
 default_check(void)

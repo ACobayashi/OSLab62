@@ -393,6 +393,7 @@ void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
 }
 
 
+//lab5 请补充你在lab5中的代码
 //lab5 function3 2410936 (copy_range)
 int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share)
 {
