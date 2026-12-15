@@ -158,7 +158,16 @@ KSRCDIR		+= kern/init \
 
 KCFLAGS		+= $(addprefix -I,$(KINCLUDE))
 
+# Challenge 2: make SCHED=cfs qemu. The course build uses RR by default.
+ifeq ($(SCHED),cfs)
+KCFLAGS += -DLAB6_CFS
+endif
+
 $(call add_files_cc,$(call listf_cc,$(KSRCDIR)),kernel,$(KCFLAGS))
+
+# The selector is compiled into sched.o. Re-evaluate it after a policy change.
+.PHONY: select-scheduler
+$(call toobj,kern/schedule/sched.c): select-scheduler
 
 KOBJS	= $(call read_packet,kernel libs)
 

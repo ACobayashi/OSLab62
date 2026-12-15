@@ -95,7 +95,7 @@ void print_regs(struct pushregs *gpr)
 
 extern struct mm_struct *check_mm_struct;
 
-//lab6 function1-2 YOUR CODE update interrupt_handler
+//lab6 function1-2 2410673 update interrupt_handler
 //lab3 请补充你在lab3中的代码
 void interrupt_handler(struct trapframe *tf) {
     uintptr_t cause = tf->cause &
@@ -119,11 +119,11 @@ void interrupt_handler(struct trapframe *tf) {
             break;
         case IRQ_S_TIMER:
             clock_set_next_event();
+            ticks++;
             if (current != NULL)
             {
-                current->need_resched = 1;
+                sched_class_proc_tick(current);
             }
-            ticks++;
             if (ticks % TICK_NUM == 0) {
                 print_ticks();
             }

@@ -52,7 +52,11 @@ void sched_init(void)
 {
     list_init(&timer_list);
 
+#ifdef LAB6_CFS
+    sched_class = &cfs_sched_class;
+#else
     sched_class = &default_sched_class;
+#endif
 
     rq = &__rq;
     rq->max_time_slice = MAX_TIME_SLICE;
