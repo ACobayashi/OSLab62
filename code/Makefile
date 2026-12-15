@@ -161,6 +161,8 @@ KCFLAGS		+= $(addprefix -I,$(KINCLUDE))
 # Challenge 2: make SCHED=cfs qemu. The course build uses RR by default.
 ifeq ($(SCHED),cfs)
 KCFLAGS += -DLAB6_CFS
+else ifeq ($(SCHED),stride)
+KCFLAGS += -DLAB6_STRIDE
 endif
 
 $(call add_files_cc,$(call listf_cc,$(KSRCDIR)),kernel,$(KCFLAGS))

@@ -54,6 +54,8 @@ void sched_init(void)
 
 #ifdef LAB6_CFS
     sched_class = &cfs_sched_class;
+#elif defined(LAB6_STRIDE)
+    sched_class = &stride_sched_class;
 #else
     sched_class = &default_sched_class;
 #endif
