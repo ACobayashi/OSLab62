@@ -43,7 +43,7 @@
 | 成员 | AI 编程工具 | 底层模型 | 备注 |
 | --- | --- | --- | --- |
 | 2410673-韩羽宸 | 待填写 | 待填写 | 填写版本及实验运行环境 |
-| 2410933-马禹翔 | 待填写 | 待填写 | 填写版本及实验运行环境 |
+| 2410933-马禹翔 | Codex 桌面端 | GPT-6 | Windows 宿主，VS Code Remote SSH 连接 Ubuntu 26.10 虚拟机，RISC-V GCC 15.3.0、QEMU 4.1.1、GDB Multiarch 17.2，目标为单核 RV64 |
 | 2410936-林子媛 | Codex 桌面端 | `gpt-6.2-sol`（会话配置） | macOS 宿主；Docker Ubuntu 22.04.2 LTS（aarch64），RISC-V GCC 10.2.0、QEMU 6.2.0、GDB Multiarch 12.1；目标为单核 RV64 |
 
 AI 编程工具填写实际使用的终端工具、插件或桌面应用，底层模型填写可核查的名称和版本。起始代码在 WSL Ubuntu 22.04、RISC-V GCC 10.2.0 和 QEMU 7.0.0 上验证。个人环境按各自实际使用的配置补齐。
@@ -142,7 +142,7 @@ flowchart TD
 
 #### 模块功能描述
 
-**需要实现/修改的函数**
+我把一次调度分成两个问题。当前进程是否还可以继续运行，由时间片和进程状态决定。下一个轮到谁，由就绪队列的顺序决定。两者通过 [default_sched_class](../code/kern/schedule/default_sched.c) 的五个函数指针接入[通用框架](../code/kern/schedule/sched.c)。
 
 ```c
 static void RR_init(struct run_queue *rq);
@@ -152,37 +152,135 @@ static struct proc_struct *RR_pick_next(struct run_queue *rq);
 static void RR_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 ```
 
-**功能说明**　通过 `default_sched_class` 注册 RR 的运行队列初始化、入队、出队、选择下一个进程与节拍处理。
+**SPEC 设计依据**　每个排队进程只占一个节点。链表上的节点数等于 `proc_num`，节点所属进程的 `rq` 指回该队列。运行中的进程已出队，不能把它重复计入等待人数。内核启动会设置最大时间片，课程[独立用例](../code/tools/test_lab6.c)还会直接传入全零队列，因此初始化回调也必须设置上限。
+
+| 接口 | 输入条件和状态变化 |
+| --- | --- |
+| `RR_init` | 将链表头指向自身，计数清零，最大时间片设为 5 tick。 |
+| `RR_enqueue` | 检查非 idle、无队列归属和节点自环。将有效余量带到下一轮，失效时补足时间片，尾插并增加计数。 |
+| `RR_pick_next` | 空队列返回 `NULL`，否则用 `le2proc` 从首节点还原 PCB，保持队列不变。 |
+| `RR_dequeue` | 核对队列、非空节点和正计数，用 `list_del_init` 摘链并恢复自环，清空归属，计数减一。 |
+| `RR_proc_tick` | 正余量减一，耗尽时只请求重调度。已有的让出请求不会被清掉。 |
+
+**入队时为什么保留余量**
+
+```c
+if (proc->time_slice <= 0 || proc->time_slice > rq->max_time_slice)
+{
+    proc->time_slice = rq->max_time_slice;
+}
+list_add_before(&rq->run_list, &proc->run_link);
+proc->rq = rq;
+rq->proc_num++;
+```
+
+双向循环链表中，哨兵前一个位置就是队尾。进程用掉 2 tick 后主动让出，下次仍有 3 tick。进程阻塞时不会进入就绪队列，唤醒时也沿用相同规则。若每次重新入队都补满，它可以靠频繁让出来重置配额。重复入队或从错误队列摘链属于内核调用错误，断言在改写指针前阻止它继续破坏链表。
+
+**时间片到期后发生什么**
+
+```c
+if (proc->time_slice > 0)
+{
+    proc->time_slice--;
+}
+if (proc->time_slice <= 0)
+{
+    proc->need_resched = 1;
+}
+```
+
+[时钟中断](../code/kern/trap/trap.c)把节拍交给调度类。用户态返回路径检查标志，再由 `schedule()` 清除请求、把仍可运行的进程送到队尾、选择队首并出队。若只有原进程可运行，重新选中自己也无需切换上下文。idle 由框架单独处理，队列为空时回退到 idle。
 
 #### 最终提示词
 
-以下代码块用于保留实际成功实现该模块的完整提示词。初始草案见[MYX-P1](prompt.md#myx-p1)。
+##### MYX-P0 · 阅读已有代码、梳理调度接口与明确实现任务
 
-````markdown
-[待填写实际使用的完整最终提示词]
-````
+```text
+[PROMPT]
+请阅读 Lab6 实验指导书、三人分工文件以及当前项目已有的源码，重点分析其他组员已经完成的调度器框架、Stride 和 CFS 调度算法，梳理现有代码的调用关系、数据结构和接口约定，明确后续实现 RR、FIFO 和 SJF 调度算法需要完成的具体任务，并给出相应的实现思路。
+
+[RELY]
+1. 以实验指导书中功能模块二和 Challenge 1 的要求为依据，结合三人分工文件明确个人负责的代码范围。
+2. 阅读 kern/schedule/sched.h 和 sched.c，理解 sched_class、run_queue 的定义以及 sched_init、wakeup_proc、schedule 和 sched_class_proc_tick 的调用关系。
+3. 阅读 kern/process/proc.h、proc.c 和 kern/trap/trap.c，了解进程控制块中调度相关字段的初始化、进程状态转换、时钟中断处理以及重新调度的触发机制。
+4. 阅读 default_sched_stride.c 和 default_sched_cfs.c，分析其他组员对调度接口的实现方式及运行队列的维护规则。
+5. 阅读 libs/list.h、Makefile、tools/test_lab6.c 和 tools/grade.sh，明确可使用的链表操作、调度算法切换方式及课程测试要求。
+
+[GUARANTEE]
+1. 本阶段仅进行代码阅读、接口分析和任务整理，不修改任何已有源码。
+2. 以当前项目的实际实现为准，保留其他组员已经完成的功能及接口约定。
+3. 区分通用调度框架与具体调度算法的职责，避免后续实现中出现重复入队、重复出队或重复触发进程切换等问题。
+4. 明确个人负责的实现内容、与其他组员协作的部分以及现有代码提供的依赖条件。
+
+[SPECIFICATION]
+1. 梳理从进程创建、进程唤醒、进入运行队列、时钟中断、时间片耗尽到重新调度及进程切换的完整调用流程。
+2. 分析 struct sched_class 中五个函数指针的参数、返回值、调用时机及各自需要维护的状态。
+3. 整理 run_list、run_link、rq、proc_num、max_time_slice、time_slice 和 need_resched 等字段的含义、初始化方式及更新规则。
+4. 对照已有的 Stride 和 CFS 实现，明确 RR 调度算法需要实现的函数、注册方式、链表操作及边界条件。
+5. 分析 FIFO 和 SJF 如何接入现有调度框架，明确非抢占式调度的实现方式、CPU burst 的输入来源以及相同执行需求下的选择规则。
+6. 梳理与负责定量对照实验的组员需要统一的接口，包括调度策略切换、任务到达时间、首次运行时间、实际运行时间和完成时间的记录方式。
+7. 列出后续需要新增或修改的文件、具体函数、实现顺序及对应的验证方法，形成可供后续代码实现使用的任务清单。
+```
+
+##### MYX-P1 · RR 运行队列管理
+
+```text
+[PROMPT]
+请在 kern/schedule/default_sched.c 中实现 Round Robin 的运行队列操作，说明进程从唤醒、排队到被选中时，链表节点和队列计数如何变化。
+
+[RELY]
+阅读 sched.h、proc.h、libs/list.h 和 sched.c。wakeup_proc 将刚就绪的进程送入队列，schedule 会把仍可运行的当前进程重新入队，选中下一进程后再单独调用 dequeue。tools/test_lab6.c 还会将全零的独立队列传给初始化函数。
+
+[GUARANTEE]
+保留 lab6 function2 标记，署名 2410933 马禹翔。使用现有链表接口和 le2proc 宏，保持 run_link、rq 和 proc_num 一致。所有合法性检查都在改写节点之前完成。
+
+[SPECIFICATION]
+1. RR_init 初始化循环链表头，将 proc_num 置零，max_time_slice 设为 MAX_TIME_SLICE。
+2. RR_enqueue 检查进程不是 idle、rq 为空且节点尚未挂链。保留有效的剩余时间片，余量小于等于零或超过上限时重新分配。用 list_add_before 将节点插到队尾，记录所属队列并增加计数。
+3. RR_pick_next 在空队列时返回 NULL，否则只读取队首并还原进程指针。连续两次选择应返回同一进程，队列长度不变。
+4. RR_dequeue 核对队列归属、节点链接和计数，用 list_del_init 删除节点并恢复自环，清空 rq，计数减一。检查删除中间节点、重复入队和从错误队列出队的情况。
+```
+
+##### MYX-P2 · RR 时间片与调度类接入
+
+```text
+[PROMPT]
+请补全 RR_proc_tick 和 default_sched_class，将 RR 设为默认调度策略，并沿时钟中断到进程切换的调用路径解释时间片轮转。
+
+[RELY]
+结合前面实现的四个队列回调，阅读 sched_init、sched_class_proc_tick、schedule、kern/trap/trap.c 和 tools/test_lab6.c。框架负责处理 idle，用户态返回路径检查 need_resched，当前 MAX_TIME_SLICE 为 5 tick。
+
+[GUARANTEE]
+新增代码署名 2410933 马禹翔。保留 Stride、CFS 的选择入口及课程评分脚本和用例。时钟回调只更新时间片和重调度请求，不直接调用 schedule 或 proc_run，也不清除已有请求。
+
+[SPECIFICATION]
+1. RR_proc_tick 在剩余时间片为正时减一，耗尽时将 need_resched 置为 1。检查余量从 1 变为 0 及随后再次收到 tick 的情况。
+2. 定义名称为 RR_scheduler 的 default_sched_class，依次绑定 init、enqueue、dequeue、pick_next 和 proc_tick，核对默认启动时的策略名称。
+3. 说明主动让出、阻塞后唤醒和用完时间片再入队时的区别。用 priority 检查用户进程退出，用固定负载核对实际轮转次序。
+4. 对比 Lab5 与 Lab6 的 schedule，说明沿用全局进程表扫描会产生的问题。分析 RR 的优缺点及时间片大小的影响，分别给出支持优先级和多核调度时应增加的提示词约束。
+```
 
 #### 实现迭代过程
 
-**SPEC 设计依据**　队列状态、时间片的续用与重置、空队列、重复入队、idle 和需要重调度的时点。
+##### 第一次迭代　补齐默认调度类
 
-##### 第一次迭代
+原文件只有头文件和占位标记。框架的默认分支已经引用 `default_sched_class`，组员在 5.3 中记录了链接时找不到该符号。我先核对选择和出队的调用顺序，再定义五个回调及名称为 `RR_scheduler` 的调度类。选择函数只读取队首，避免框架随后再次摘链。
 
-待填写实际工具和模型、发送时间、提示词版本与原文索引、生成的代码或提交、命令与日志。
+##### 第二次迭代　处理构建和退出条件
 
-**遇到的问题**　记录实际现象、错误输出、触发条件和原因分析。
+GCC 15.3.0 首次汇编在 `vmm.c` 和 `proc.c` 报出 `extension 'zifencei' required`。参照 Lab5，为 [Makefile](../code/Makefile) 增加汇编探测，支持时采用 `-march=rv64gc_zifencei`。系统缺少交叉 GDB 时回退到 `gdb-multiarch`。
 
-**问题解决策略**　标明提示词中修改的段落，写清改动前后的约束和预期结果。实际发送后归档完整版本。
-
-**最终结果**　记录本轮实际编译、运行和测试结果，附对应证据。
-
-**关键改进点总结（如有）**　写明具体接口、边界或测试约束的变化。
-
-<!-- 有后续尝试时，复制第一次迭代的小节并按实际次数编号。一次通过时填写实际结果和验证证据。 -->
+注入用例已经分别打印 RR 和 Stride 的 PASS，但随后出现 `100 ticks`、`End of Test.` 和 `EOT: kernel seems ok.`。按 `sys_gettime()` 的换算，100 tick 仅为 1000 ms，[priority](../code/user/priority.c) 要到超过 2000 ms 才退出。我保留周期输出，将调试结束点移至 [init_main](../code/kern/process/proc.c) 回收子进程并通过内存断言之后。课程用例、判分脚本及时间阈值保持原样。完整联调约束见 [MYX-P5](prompt.md#myx-p5)。
 
 #### 4.2.1 函数对照与拓展思考
 
-对照一个 Lab5 和 Lab6 的同名函数，写明改动原因和缺少该改动的后果。说明链表操作和边界，结合 QEMU 现象讨论 RR 优缺点与时间片大小。给出支持优先级的提示词改写，并说明多核调度所需的队列、同步和负载分配约束。
+**同名函数的差异**　Lab5 的 `schedule()` 从当前进程的 `list_link` 出发循环扫描全局 `proc_list`，跳过非就绪进程。Lab6 仍需要这张总表管理生命周期，但调度时由 `run_link` 或斜堆单独组织候选者。若继续扫描总表，Stride 的堆顶、SJF 的最短任务都可能被绕过，选中的进程也可能仍挂在就绪队列上，下一次入队就会重复挂链。
+
+**时间片取舍**　RR 的入队、选取、出队均为常数时间，持续就绪的同级进程能轮流获得 CPU。它无法区分紧急任务和普通任务。单核下若有 n 个持续就绪的任务，每个都用满 q tick，忽略切换成本，一轮中等其他任务约需 (n−1)q tick。缩短时间片能减少等待，也会增多寄存器保存、地址空间切换和 TLB 刷新。时间片很长时，短任务可能排在长任务之后迟迟得不到响应。
+
+**优先级 RR 的提示词补充**　为每个优先级维护一个 FIFO，先选最高非空级，级内轮转。定义优先级范围、默认值、高优先级到达时的抢占时机和低优先级老化规则。用同级轮转和低级持续等待两组任务检查公平性。
+
+**多核拓展**　现有单个 `current` 和全局队列只适用于单核。关闭本地中断不能阻止其他核同时摘除节点。提示词还需指定每核 current、idle 和就绪队列，规定队列锁、跨核迁移的加锁顺序、远程唤醒与负载均衡，并检查同一 PCB 不会同时在两个核运行。
 
 ---
 
@@ -314,37 +412,112 @@ static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 
 #### 模块功能描述
 
-**需要实现/修改的函数**　实现后填写 FIFO、SJF 的五个调度回调和接入点的准确签名，并记录用于采集调度事件的接口。
-
-**功能说明**　实现 FIFO 和 SJF，使用同一单核负载与 RR、Stride 对照。说明到达顺序、CPU burst 的来源、并列规则、阻塞恢复和非抢占约定。
-
 #### 4.4.1 FIFO、SJF 实现
+
+[两种策略](../code/kern/schedule/nonpreempt.c)各注册五个回调，其中四个共用。两个调度类只在 `pick_next` 上采用不同的选择规则，因此相同到达顺序下的差异可以追溯到选择函数。
+
+```c
+static void np_init(struct run_queue *rq);
+static void np_enqueue(struct run_queue *rq, struct proc_struct *proc);
+static void np_dequeue(struct run_queue *rq, struct proc_struct *proc);
+static struct proc_struct *fifo_pick_next(struct run_queue *rq);
+static struct proc_struct *sjf_pick_next(struct run_queue *rq);
+static void np_proc_tick(struct run_queue *rq, struct proc_struct *proc);
+```
+
+**SPEC 与队列约束**　初始化建立空队列。新任务、主动让出和唤醒的进程从队尾加入，出队时恢复节点自环并清空所属队列。阻塞和退出的进程不会重新入队。空队列返回 `NULL` 后由框架回退到 idle。两种策略的时钟回调都不主动请求抢占，也不会清除其他路径提出的请求。若一个任务永不阻塞、让出或退出，后续任务就会一直等待。
+
+**选择规则**　FIFO 用常数时间取得队首。SJF 按入队次序扫描一次，额外空间为常数。下列判断只在候选需求严格更短，或当前选择的需求未知时才替换已有选择。
+
+```c
+if (best == NULL || (p->cpu_burst != 0 &&
+    (best->cpu_burst == 0 || p->cpu_burst < best->cpu_burst)))
+{
+    best = p;
+}
+```
+
+相同需求时，先入队者保留。普通 PCB 清零后 `cpu_burst=0` 表示未知，所有任务都未知时就按 FIFO 执行。这里的 SJF 使用测试显式提供的单段 CPU 需求，没有对任意用户程序预测运行时间。若任务中途主动让出，重新入队仍按原估计排序。
+
+**计时和负载接口**　[对照程序](../code/kern/schedule/sched_bench.c) 由 `BENCH=1` 启用。每组使用四个权重为 1 的内核线程。进入创建区间后关闭本地中断，先登记全部需求，再在相对时刻 0 唤醒首批任务，防止第一个线程在其他任务登记前开始执行。
+
+| 接口 | 记录或改变的状态 |
+| --- | --- |
+| `int bench_main(void)` | 逐组创建线程并等待回收，计时结束后统一打印。 |
+| `bool bench_hold(struct proc_struct *proc)` | 在首次唤醒前写入需求，暂存尚未到达的任务。 |
+| `void bench_tick(struct proc_struct *proc)` | 将刚过去的一拍记到当前工作线程，再推进时钟，释放新到达任务。 |
+| `void bench_dispatch(struct proc_struct *proc)` | 在选取后记录任务和相对时刻，首次选中时记录 first。 |
+| `static int worker(void *arg)` | 达到需求就记录 finish 并退出，否则在安全点响应重调度请求。 |
+
+| 任务集 | A | B | C | D |
+| --- | --- | --- | --- | --- |
+| 同时到达，表格内为（到达 tick，需求 tick） | (0,12) | (0,3) | (0,7) | (0,3) |
+| 分批到达，同上 | (0,12) | (2,2) | (2,6) | (4,1) |
+
+第一组检验 B 和 D 的平局顺序。第二组检验 D 在第 4 tick 到达时能否打断 A。按非抢占规则，A 应在第 12 tick 完成，之后 FIFO 选择 B，SJF 选择 D。这里的调度记录包含再次选中自身的情况，不能把记录条数直接当作上下文切换次数。
+
+工作线程没有中途 I/O 阻塞，故周转时间为 `finish − arrival`，响应时间为 `first − arrival`，等待时间为 `turn − cpu`。三者都以 tick 为单位。若扩展到有 I/O 的任务，还应扣除阻塞时间。这组内核线程验证调度策略，返回用户态的路径另用课程程序检查。
 
 ##### 最终提示词
 
-以下代码块用于保留实际成功实现该模块的完整提示词。初始草案见[MYX-P2](prompt.md#myx-p2)。
+###### MYX-P3 · FIFO 非抢占调度
 
-````markdown
-[待填写实际使用的完整最终提示词]
-````
+```text
+[PROMPT]
+请在 uCore 调度框架中实现非抢占式 FIFO，按进程进入就绪队列的先后顺序选择下一进程，并为 SJF 保留可复用的队列操作。
+
+[RELY]
+阅读 sched_class、run_queue、wakeup_proc 和 schedule。框架会在调度时重新加入仍可运行的进程，已阻塞或退出的进程不会重新入队。参考现有 Makefile 和 sched_init 的策略选择方式。
+
+[GUARANTEE]
+新增代码署名 2410933 马禹翔。保留默认 RR、Stride 和 CFS，使用 SCHED=fifo 显式切换。空闲进程由框架处理，时钟回调不得覆盖主动让出等路径提出的重调度请求。
+
+[SPECIFICATION]
+1. 在 kern/schedule/nonpreempt.c 中实现 np_init、np_enqueue、np_dequeue 和 np_proc_tick。初始化空链表，尾插时防止重复入队，出队时恢复节点自环、清空所属队列并同步计数。
+2. fifo_pick_next 只返回最早入队的进程，空队列返回 NULL。将五个回调注册为 fifo_sched_class，补齐声明和构建入口。
+3. 时钟到来时不因时间片到期而抢占。进程阻塞或退出后重新选择，唤醒和主动让出的进程排到队尾。
+4. 用同时到达和分批到达的 A、B、C、D 四个任务验证先后顺序。同一时刻按登记顺序入队，较晚到达的短任务不能打断正在运行的长任务。
+```
+
+###### MYX-P4 · SJF 调度与统一对照负载
+
+```text
+[PROMPT]
+请复用 FIFO 的公共回调实现非抢占式 SJF，并为 FIFO、SJF、RR 和 Stride 提供同一组可复现的工作负载和调度事件记录，供组员进行定量对照。
+
+[RELY]
+阅读 nonpreempt.c、proc.h、kernel_thread、do_fork、wakeup_proc、do_wait 和单核时钟处理逻辑。新 PCB 会清零，内核线程没有返回用户态时的抢占检查。任务首次入队之前就需要提供 CPU burst。
+
+[GUARANTEE]
+新增代码署名 2410933 马禹翔。通过 SCHED=sjf 选择 SJF，仅在 BENCH=1 时启用固定负载。保留默认 priority、用户系统调用和课程评分流程。各策略使用相同输入和计时单位，测量结束后统一输出事件。
+
+[SPECIFICATION]
+1. 实现 sjf_pick_next，按入队顺序扫描并选择最小正 cpu_burst。相同需求保留先入队者，未知需求排在已知任务之后，全未知时按 FIFO 选择，空队列返回 NULL。注册 sjf_sched_class。
+2. 每组建立 A、B、C、D 四个权重为 1 的内核线程，先登记需求，再按相对 tick 唤醒。第一组同时到达，需求为 12、3、7、3。第二组到达时刻为 0、2、2、4，需求为 12、2、6、1。
+3. 每拍只给实际运行的工作线程记账。记录每次选取、首次运行和完成时刻，线程在安全点检查 need_resched，需求满足时优先退出。
+4. 第一组 FIFO 应为 A B C D，SJF 应为 B D C A。第二组 A 运行期间不被抢占，A 完成后 FIFO 选择 B，SJF 选择 D。
+5. 给出四种策略的复现命令，打印 arrival、burst、first、finish 和 cpu。对无中途阻塞的任务，按 finish − arrival、first − arrival 和周转时间减 cpu 分别计算周转、响应和等待时间，统一以 tick 为单位。
+```
 
 ##### 实现迭代过程
 
-**SPEC 设计依据**　固定到达次序与已知 CPU 需求时可预期的调度序列、空队列、晚到短任务及同值规则。
+**第一步，确定需求写入时机。** 在子线程第一次执行时才填写需求，会使第一次选择缺少排序依据。因此将登记点设在 `do_fork` 建立亲属关系之后、首次唤醒之前。启用实验负载且存在待登记任务时才暂缓唤醒，普通启动保留原路径。
 
-###### 第一次迭代
+**第二步，分开计量等待和执行。** 任务被换下后，系统时间仍在增长。若按墙钟时间退出，排队的时间也会消耗任务预算。我在统一时钟入口按当前线程计费，内核线程主动检查重调度标志，避免只在返回用户态时才切换。编译器还提示工作函数缺少返回值，将结束分支改为 `return do_exit(0);`，保留完成时刻优先于时间片到期的规则。
 
-待填写实际工具和模型、发送时间、提示词版本与原文索引、生成的代码或提交、命令与日志。
+**第三步，核对选择顺序。** 同一套输入分别通过 `SCHED=rr`、`fifo`、`sjf` 和 `stride` 构建。以 `[bench]` 核对顺序，以每组四条 `[job]` 核对各任务的实际服务量。定量汇总和适用场景由 4.4.2、5.4 记录。
 
-**遇到的问题**　记录实际现象、错误输出、触发条件和原因分析。
+##### FIFO 与 SJF 的实测顺序
 
-**问题解决策略**　标明提示词中修改的段落，写清改动前后的约束和预期结果。实际发送后归档完整版本。
+在 `code/` 下分别执行 `make SCHED=fifo BENCH=1 qemu` 和 `make SCHED=sjf BENCH=1 qemu`。下图中，任务名后的数字表示本次选中该任务的时刻，单位为 tick。
 
-**最终结果**　记录本轮实际编译、运行和测试结果，附对应证据。
+**FIFO。** 两组任务均按 A → B → C → D 执行。第一组中，B 和 D 各只需 3 tick，但 A 先入队并连续运行了 12 tick。第二组中，D 在第 4 tick 到达，直到第 20 tick 才首次运行，等待了 16 tick。
 
-**关键改进点总结（如有）**　写明具体接口、边界或测试约束的变化。
+![FIFO 两组任务的调度顺序及计时结果](./images/2410933/fifo.png)
 
-<!-- 有后续尝试时，复制第一次迭代的小节并按实际次数编号。一次通过时填写实际结果和验证证据。 -->
+**SJF。** 第一组的顺序为 B → D → C → A。B 和 D 需求相同，先入队的 B 先执行。第二组的顺序为 A → D → B → C。D 虽然只需 1 tick，仍要等 A 在第 12 tick 完成后才能运行。这说明短任务到达时不会抢占正在执行的任务。D 的等待时间由 FIFO 下的 16 tick 缩短为 8 tick。
+
+![SJF 同长度任务的选择次序与晚到短任务的等待时间](./images/2410933/sjf.png)
 
 #### 4.4.2 定量实验与适用场景
 
@@ -416,7 +589,7 @@ static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 
 ## 五、测试与验证
 
-每项记录环境、策略、构建版本、命令、预期、实际输出和证据。起始源码在缺少 `default_sched_class` 处停于链接，隔离运行通过前序内存和用户进程生命周期的检查。初始化用过的完整提示词已收入[提示词索引](prompt.md#init-prompts)。
+每项记录环境、策略、构建版本、命令、预期、实际输出和证据。起始源码在缺少 `default_sched_class` 处停于链接，隔离运行通过前序内存和用户进程生命周期的检查。
 
 ### 5.1 调度框架
 
@@ -424,7 +597,23 @@ static void stride_proc_tick(struct run_queue *rq, struct proc_struct *proc);
 
 ### 5.2 RR 轮转
 
-待补 `make qemu` 终端截图、轮转次序、时间片和相关测试的实际输出。
+在单核 RV64 虚拟机的 `code/` 目录下完成干净构建，分别运行默认用户程序和固定负载。两次运行之间退出 QEMU。
+
+```bash
+make clean && make -j4
+make qemu
+make SCHED=rr BENCH=1 qemu
+```
+
+**默认用户程序。** 启动输出为 `sched class: RR_scheduler`。在 `priority` 中，PID 3～7 的五个子进程分别设置了 1～5 的优先级。其中 PID 6 累计执行 380,000 次忙循环，其余四个进程各执行 364,000 次。程序输出 `sched result: 1 1 1 1 1`，与 RR 按相同时间片轮转的预期一致。忙循环次数受执行速度影响，具体轮转时刻由下一组实验验证。
+
+![默认 RR 下 priority 的五个子进程、调度结果与内存检查](./images/2410933/rr-qemu.png)
+
+**固定负载。** 第一组中，A 需要 12 tick。它从第 0 tick 运行到第 5 tick，随后回到队尾。B 只需 3 tick，因此 C 在第 8 tick 就能开始。A 在第 16、23 tick 再次被选中，分 5、5、2 tick 三段完成，累计运行 12 tick，等待 13 tick，周转时间为 25 tick。
+
+第二组中，B 在第 2 tick 到达，第 5 tick 首次运行，响应时间为 3 tick。D 在第 4 tick 到达，第 12 tick 首次运行。两者均在当前任务用完时间片或提前完成后，按就绪队列顺序获得 CPU。
+
+![RR 两组负载的调度时刻与各任务运行统计](./images/2410933/rr-bench.png)
 
 ### 5.3 Stride 优先级比例
 
@@ -479,15 +668,40 @@ After dequeue:  proc->rq=(nil) queued=4
 
 ### 5.6 全组运行与最终评分
 
-待补最终整合版本的 `make qemu` 截图及一次完整 `make grade` 截图。用截图说明实验成功运行的关键输出现象，保留实际分数和所用策略。
+**负责联调**　2410933-马禹翔
 
-**测试截图**
+独立副本联调时，首次评分出现 `no $qemu_out`。手动重放调试命令后，GDB 报出 `Truncated register 37 in remote 'g' packet`。给多架构 GDB 传入 `bin/kernel` 后，它能先识别 RV64 架构，再连接 QEMU 并停在 `readline`。这一步和修复第 100 tick 提前退出是两个独立问题，前者影响调试器连接，后者影响用户程序能否完成。
 
-<!--
-截图采集后启用下列链接，文件名与实际存档一致。
-![RR 运行结果](./images/2410933/rr-qemu.png)
-![最终评分](./images/2410933/grade.png)
--->
+##### MYX-P5 · 构建与联调
+
+```text
+[PROMPT]
+检查单核 RISC-V 虚拟机上 Lab6 的构建和联调问题，保留原始失败现象，并为最终验收给出复现命令。
+
+[RELY]
+核对本机交叉编译器和 GDB、上一实验的编译参数、tools/inject.py、tools/grade.sh、时钟中断、priority.c 及 init_main 的退出路径。区分普通启动、BENCH 和带 DEBUG_GRADE 的课程构建。
+
+[GUARANTEE]
+只修复实际依赖和内核路径，不修改课程注入程序、评分规则、priority 负载或内存断言。保留其他成员的实现与注释，新增处标明 2410933 马禹翔。开发验证使用独立副本，正式截图和分数由本人采集。
+
+[SPECIFICATION]
+1. 核实 fence.i 的汇编错误，按工具链能力选择指令集参数，交叉 GDB 不存在时使用 gdb-multiarch。
+2. 若两个调度类均通过但用户程序未退出，按 tick 对照时间上限和终止条件。确认所有子进程被回收并通过内存检查后才进入调试监视器。
+3. 复核默认构建与可选策略切换。将开发验证与报告中的正式验收记录分开，提供失败时应查看的关键输出。
+```
+
+**正式验收。** 2026 年 12 月 17 日，使用第 5.2 节的 Lab6 合并版完成复测。源码目录的 SHA-256 汇总指纹前 12 位为 `deb748317196`，不含 `bin/` 和 `obj/`。默认启动时，父进程等待五个子进程结束，随后输出 `all user-mode processes have quit.` 和 `init check memory pass.`，运行截图见第 5.2 节。
+
+退出 QEMU 后在 `code/` 目录执行以下命令，使用默认课程配置。
+
+```bash
+set -o pipefail
+make grade 2>&1 | tee ~/lab6-logs/grade.log
+```
+
+课程脚本显示 `priority` 用时 3.6 秒，RR Scheduler、Stride Scheduler、check result 和 check output 均为 `OK`，**最终得分为 60/60**。FIFO 和 SJF 的验证结果单列于第 4.4.1 节。
+
+![Lab6 课程评分输出，全部检查通过，得分 60/60](./images/2410933/grade.png)
 
 ---
 
@@ -500,8 +714,12 @@ After dequeue:  proc->rq=(nil) queued=4
 
 **林子媛（2410936）**：在 GDB 中看到时钟回调更新剩余时间片，耗尽时提出重调度请求；真正的选取、出队和切换由通用调度框架完成。Stride 的公平性来自对已分派时间片的记账，不是优先级高的进程一次占用更长时间。这里验证的是单核队列，没有验证多核上的队列同步、进程迁移和负载均衡。
 
+**马禹翔（2410933）**　RR 让我把“请求重调度”和“发生上下文切换”区分开来。即便时间片归零，如果队列中只有当前进程，调度器仍会选回它。FIFO 和 SJF 让我看到，决定等待时间的既有选择规则，也有能否抢占。晚到的短作业即使排在下一位，仍要等待当前长作业完成。本实验只在单核上对已知 CPU 需求进行比较，真实系统中的运行时间预测、I/O 阻塞和跨核迁移仍需独立验证。
+
 ### AI 协作开发的经验
 
 每人从至少一个实际案例说明怎样从接口和边界写出 SPEC、提示词哪些约束影响了生成结果、怎样复现错误及确定修正有效。真实提示词和迭代索引见[提示词汇总](prompt.md)。
 
 **林子媛（2410936）**：生成代码前先核实 `pick_next` 后谁负责出队，以及斜堆比较函数必须返回的值；否则即使能编译，也可能破坏队列状态。手动运行超时时先检查构建和串口日志，再用同一镜像只改输入重做对照，最后只修正测试脚本。这比从「没有输出」直接推断调度算法有错更可靠。
+
+**马禹翔（2410933）**　我在 SPEC 中把“通过测试”拆成几个可以独立观察的条件。课程回调测试能验证队列和时间片，却无法证明用户进程已经退出。联调时先根据最后一行输出追到第 100 tick 的结束条件，再单独检查 GDB 为什么没有拿到串口输出。这样可以分别修正内核的退出时机和调试工具的启动参数，不必改动评分脚本或缩短用户负载。

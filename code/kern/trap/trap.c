@@ -22,10 +22,7 @@
 static void print_ticks()
 {
     cprintf("%d ticks\n", TICK_NUM);
-#ifdef DEBUG_GRADE
-    cprintf("End of Test.\n");
-    panic("EOT: kernel seems ok.");
-#endif
+    // 2410933 马禹翔：100 tick 时 priority 尚未结束，完成检查后由 init_main 进入监视器。
 }
 
 /* idt_init - initialize IDT to each of the entry points in kern/trap/vectors.S */

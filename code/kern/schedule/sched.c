@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <assert.h>
 #include <default_sched.h>
+#ifdef LAB6_BENCH
+#include <sched_bench.h> // 2410933 马禹翔：统计真实调度事件
+#endif
 
 // the list of timer
 static list_entry_t timer_list;
@@ -36,6 +39,9 @@ sched_class_pick_next(void)
 
 void sched_class_proc_tick(struct proc_struct *proc)
 {
+#ifdef LAB6_BENCH
+    bench_tick(proc); // 2410933 马禹翔：所有策略共用同一计时口径
+#endif
     if (proc != idleproc)
     {
         sched_class->proc_tick(rq, proc);
@@ -56,6 +62,11 @@ void sched_init(void)
     sched_class = &cfs_sched_class;
 #elif defined(LAB6_STRIDE)
     sched_class = &stride_sched_class;
+// 2410933 马禹翔：保留默认 RR 及组员的调度类
+#elif defined(LAB6_FIFO)
+    sched_class = &fifo_sched_class;
+#elif defined(LAB6_SJF)
+    sched_class = &sjf_sched_class;
 #else
     sched_class = &default_sched_class;
 #endif
@@ -115,6 +126,9 @@ schedule(void)
     }
 
     next->runs++;
+#ifdef LAB6_BENCH
+    bench_dispatch(next); // 2410933 马禹翔：记录队列选择结果，含再次选中自身
+#endif
     if (next != current)
     {
         proc_run(next);

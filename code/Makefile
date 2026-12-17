@@ -31,9 +31,18 @@ HOSTCC		:= gcc
 HOSTCFLAGS	:= -Wall -O2
 
 GDB		:= $(GCCPREFIX)gdb
+# 2410933 马禹翔：Ubuntu 虚拟机仅安装了多架构 GDB。
+ifeq ($(shell command -v $(GDB)),)
+# 先读取 RV64 ELF，避免旧 QEMU 的寄存器描述被当成宿主架构。
+GDB := gdb-multiarch bin/kernel
+endif
 
 CC		:= $(GCCPREFIX)gcc
 CFLAGS  := -mcmodel=medany -O2 -std=gnu99 -Wno-unused
+# 2410933 马禹翔：新工具链要求显式启用 fence.i，旧版不识别扩展名时保留默认值。
+ifeq ($(shell echo 'fence.i' | $(CC) -march=rv64gc_zifencei -x assembler -c -o /dev/null - 2>/dev/null && echo yes),yes)
+CFLAGS += -march=rv64gc_zifencei
+endif
 CFLAGS	+= -fno-builtin -Wall -nostdinc $(DEFS)
 CFLAGS	+= -fno-stack-protector -ffunction-sections -fdata-sections
 CFLAGS	+= -g
@@ -163,6 +172,16 @@ ifeq ($(SCHED),cfs)
 KCFLAGS += -DLAB6_CFS
 else ifeq ($(SCHED),stride)
 KCFLAGS += -DLAB6_STRIDE
+# 2410933 马禹翔：非抢占策略和可选对照负载
+else ifeq ($(SCHED),fifo)
+KCFLAGS += -DLAB6_FIFO
+else ifeq ($(SCHED),sjf)
+KCFLAGS += -DLAB6_SJF
+else ifneq ($(filter-out rr,$(SCHED)),)
+$(error Unknown SCHED: $(SCHED))
+endif
+ifeq ($(BENCH),1)
+KCFLAGS += -DLAB6_BENCH
 endif
 
 $(call add_files_cc,$(call listf_cc,$(KSRCDIR)),kernel,$(KCFLAGS))
@@ -170,6 +189,8 @@ $(call add_files_cc,$(call listf_cc,$(KSRCDIR)),kernel,$(KCFLAGS))
 # The selector is compiled into sched.o. Re-evaluate it after a policy change.
 .PHONY: select-scheduler
 $(call toobj,kern/schedule/sched.c): select-scheduler
+# 2410933 马禹翔：切换 BENCH 时同步重编负载入口和计时逻辑。
+$(call toobj,kern/process/proc.c) $(call toobj,kern/schedule/sched_bench.c): select-scheduler
 
 KOBJS	= $(call read_packet,kernel libs)
 
@@ -244,7 +265,7 @@ debug: $(UCOREIMG) $(SWAPIMG) $(SFSIMG)
 		-s -S
 
 gdb:
-	riscv64-unknown-elf-gdb \
+	$(GDB) \
     -ex 'file bin/kernel' \
     -ex 'set arch riscv:rv64' \
     -ex 'target remote localhost:1234'

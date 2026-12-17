@@ -12,6 +12,12 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <unistd.h>
+#ifdef DEBUG_GRADE
+#include <kmonitor.h> // 2410933 马禹翔：课程调试结束点
+#endif
+#ifdef LAB6_BENCH
+#include <sched_bench.h> // 2410933 马禹翔：对照负载
+#endif
 
 /* ------------- process/thread mechanism design&implementation -------------
 (an simplified Linux process/thread mechanism )
@@ -730,7 +736,13 @@ do_fork(uint32_t clone_flags, uintptr_t stack, struct trapframe *tf)
     ret = proc->pid = get_pid();
     hash_proc(proc);
     set_links(proc);
-    wakeup_proc(proc);
+    // 2410933 马禹翔：实验线程先登记需求，到指定 tick 后再首次入队。
+#ifdef LAB6_BENCH
+    if (!bench_hold(proc))
+#endif
+    {
+        wakeup_proc(proc);
+    }
     unlock_mm(source);
     local_intr_restore(intr_flag);
     return ret;
@@ -948,7 +960,9 @@ kernel_execve(const char *name, unsigned char *binary, size_t size)
 static int
 user_main(void *arg)
 {
-#ifdef TEST
+#ifdef LAB6_BENCH
+    return bench_main(); // 2410933 马禹翔：显式开启才替换课程负载
+#elif defined(TEST)
     return KERNEL_EXECVE2(TEST, TESTSTART, TESTSIZE);
 #else
     return KERNEL_EXECVE(priority);
@@ -977,6 +991,10 @@ init_main(void *arg)
            list_next(&initproc->list_link) == &proc_list);
     assert(nr_free_pages() == free_pages_before && kallocated() == allocated_before);
     cprintf("init check memory pass.\n");
+#ifdef DEBUG_GRADE
+    // 2410933 马禹翔：子进程全部回收且内存断言成立后，再进入 readline 等待调试器。
+    kmonitor(NULL);
+#endif
     for (;;)
     {
         current->state = PROC_SLEEPING;
